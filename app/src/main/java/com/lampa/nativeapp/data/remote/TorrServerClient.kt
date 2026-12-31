@@ -13,11 +13,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.longOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -54,12 +49,6 @@ class TorrServerClient(
             .build()
     }
 
-    private fun normalizeBaseUrl(raw: String): String {
-        val trimmed = raw.trim().trimEnd('/')
-        if (trimmed.isBlank()) return ""
-        return if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) trimmed else "http://$trimmed"
-    }
-
     private suspend fun postJson(path: String, bodyJson: String): String? = withContext(Dispatchers.IO) {
         val settings = settingsRepository.currentSettings()
         val base = normalizeBaseUrl(settings.activeTorrServerUrl)
@@ -85,8 +74,8 @@ class TorrServerClient(
         val settingsResp = postJson("/settings", """{"action":"get"}""")
             ?: return@withContext TorrServerStatus(false, errorMessage = "Нет подключения к $base")
 
-        val obj = runCatching { json.parseToJsonElement(settingsResp).jsonObject }.getOrNull()
-        val cacheSize = obj?.get("CacheSize")?.jsonPrimitive?.longOrNull
+        val obj = runCatching { json.parseToJsonElement(settingsResp).asObjectOrNull() }.getOrNull()
+        val cacheSize = obj?.get("CacheSize").asLongOrNull()
             ?: return@withContext TorrServerStatus(false, errorMessage = "Требуется TorrServer MatriX")
 
         val gstOk = runCatching {
@@ -105,9 +94,9 @@ class TorrServerClient(
 
     suspend fun listTorrents(): List<TorrServerTorrent> {
         val raw = postJson("/torrents", """{"action":"list"}""") ?: return emptyList()
-        val arr = runCatching { json.parseToJsonElement(raw).jsonArray }.getOrNull() ?: return emptyList()
+        val arr = runCatching { json.parseToJsonElement(raw).asArrayOrNull() }.getOrNull() ?: return emptyList()
         return arr.mapNotNull { el ->
-            parseTorrentObject(el.jsonObject, emptySet())
+            el.asObjectOrNull()?.let { parseTorrentObject(it, emptySet()) }
         }
     }
 
@@ -123,17 +112,17 @@ class TorrServerClient(
         val payload = buildString {
             append("{")
             append("\"action\":\"add\",")
-            append("\"link\":${jsonStr(magnetOrLink)},")
-            append("\"title\":${jsonStr(cleanTitle)},")
-            append("\"poster\":${jsonStr(posterUrl)},")
+            append("\"link\":\"${magnetOrLink.escapeJson()}\",")
+            append("\"title\":\"${cleanTitle.escapeJson()}\",")
+            append("\"poster\":\"${posterUrl.escapeJson()}\",")
             append("\"save_to_db\":${settings.torrserverSaveToDb},")
-            append("\"category\":${jsonStr(category)}")
+            append("\"category\":\"$category\"")
             append("}")
         }
         val addRaw = postJson("/torrents", payload)
             ?: return Result.failure(IllegalStateException("Не удалось добавить торрент в TorrServer"))
-        val addObj = runCatching { json.parseToJsonElement(addRaw).jsonObject }.getOrNull()
-        val hash = addObj?.get("hash")?.jsonPrimitive?.content
+        val addObj = runCatching { json.parseToJsonElement(addRaw).asObjectOrNull() }.getOrNull()
+        val hash = addObj?.get("hash").asStringOrNull()
             ?: return Result.failure(IllegalStateException("TorrServer не вернул hash торрента"))
 
         return waitForFiles(hash)
@@ -144,10 +133,10 @@ class TorrServerClient(
         val viewedIds = if (settings.torrserverTrackTimecode) fetchViewedIds(hash) else emptySet()
 
         repeat(maxAttempts) {
-            val raw = postJson("/torrents", """{"action":"get","hash":${jsonStr(hash)}}""")
+            val raw = postJson("/torrents", """{"action":"get","hash":"${hash.escapeJson()}"}""")
             if (raw != null) {
-                val obj = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull()
-                if (obj != null && obj["file_stats"] != null) {
+                val obj = runCatching { json.parseToJsonElement(raw).asObjectOrNull() }.getOrNull()
+                if (obj != null && obj["file_stats"].asArrayOrNull() != null) {
                     val parsed = parseTorrentObject(obj, viewedIds)
                     if (parsed != null && parsed.files.isNotEmpty()) {
                         return Result.success(parsed)
@@ -160,13 +149,13 @@ class TorrServerClient(
     }
 
     suspend fun dropTorrent(hash: String) {
-        postJson("/torrents", """{"action":"rem","hash":${jsonStr(hash)}}""")
+        postJson("/torrents", """{"action":"rem","hash":"${hash.escapeJson()}"}""")
     }
 
     suspend fun markViewed(hash: String, fileIndex: Int) {
         postJson(
             "/viewed",
-            """{"action":"set","hash":${jsonStr(hash)},"file_index":$fileIndex}"""
+            """{"action":"set","hash":"${hash.escapeJson()}","file_index":$fileIndex}"""
         )
     }
 
@@ -188,45 +177,47 @@ class TorrServerClient(
     suspend fun buildStreamUrl(hash: String, file: TorrServerFileStat): String {
         val settings = settingsRepository.currentSettings()
         val base = normalizeBaseUrl(settings.activeTorrServerUrl)
+        val fileName = file.path.substringAfterLast('/').substringAfterLast('\\')
         val encodedPath = withContext(Dispatchers.IO) {
-            URLEncoder.encode(file.path.substringAfterLast('/'), "UTF-8").replace("+", "%20")
+            URLEncoder.encode(fileName, "UTF-8").replace("+", "%20")
         }
         return "$base/stream/$encodedPath?link=$hash&index=${file.id}&play"
     }
 
     private suspend fun fetchViewedIds(hash: String): Set<Int> {
-        val raw = postJson("/viewed", """{"action":"list","hash":${jsonStr(hash)}}""") ?: return emptySet()
-        val arr = runCatching { json.parseToJsonElement(raw).jsonArray }.getOrNull() ?: return emptySet()
-        return arr.mapNotNull { it.jsonObject["file_index"]?.jsonPrimitive?.intOrNull }.toSet()
+        val raw = postJson("/viewed", """{"action":"list","hash":"${hash.escapeJson()}"}""") ?: return emptySet()
+        val arr = runCatching { json.parseToJsonElement(raw).asArrayOrNull() }.getOrNull() ?: return emptySet()
+        return arr.mapNotNull { it.asObjectOrNull()?.get("file_index").asIntOrNull() }.toSet()
     }
 
     private fun parseTorrentObject(obj: JsonObject, viewedIds: Set<Int>): TorrServerTorrent? {
-        val hash = obj["hash"]?.jsonPrimitive?.content ?: return null
-        val stats = obj["file_stats"]?.jsonArray?.mapNotNull { el ->
-            val f = el.jsonObject
-            val id = f["id"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
-            val path = f["path"]?.jsonPrimitive?.content ?: return@mapNotNull null
+        val hash = obj["hash"].asStringOrNull() ?: return null
+        val stats = obj["file_stats"].asArrayOrNull()?.mapNotNull { el ->
+            val f = el.asObjectOrNull() ?: return@mapNotNull null
+            val id = f["id"].asIntOrNull() ?: return@mapNotNull null
+            val path = f["path"].asStringOrNull() ?: return@mapNotNull null
             val ext = path.substringAfterLast('.', "").lowercase()
             if (ext !in VIDEO_EXTENSIONS) return@mapNotNull null
             val (s, e) = parseSeasonEpisode(path)
+            val cleanName = path.substringAfterLast('/').substringAfterLast('\\')
             TorrServerFileStat(
                 id = id,
                 path = path,
-                lengthBytes = f["length"]?.jsonPrimitive?.longOrNull ?: 0L,
+                lengthBytes = f["length"].asLongOrNull() ?: 0L,
                 viewed = id in viewedIds,
                 season = s,
                 episode = e,
-                displayTitle = path.substringAfterLast('/')
+                displayTitle = cleanName
             )
         }?.sortedWith(compareBy { naturalSortKey(it.path) }).orEmpty()
 
         return TorrServerTorrent(
             hash = hash,
-            title = obj["title"]?.jsonPrimitive?.content?.removePrefix("[LAMPA] ")?.trim() ?: hash,
-            poster = obj["poster"]?.jsonPrimitive?.content.orEmpty(),
-            category = obj["category"]?.jsonPrimitive?.content.orEmpty(),
-            torrentSize = obj["torrent_size"]?.jsonPrimitive?.longOrNull ?: stats.sumOf { it.lengthBytes },
-            timestamp = obj["timestamp"]?.jsonPrimitive?.longOrNull ?: 0L,
+            title = obj["title"].asStringOrNull()?.removePrefix("[LAMPA] ")?.trim() ?: hash,
+            poster = obj["poster"].asStringOrNull().orEmpty(),
+            category = obj["category"].asStringOrNull().orEmpty(),
+            torrentSize = obj["torrent_size"].asLongOrNull() ?: stats.sumOf { it.lengthBytes },
+            timestamp = obj["timestamp"].asLongOrNull() ?: 0L,
             files = stats
         )
     }
@@ -245,7 +236,4 @@ class TorrServerClient(
 
     private fun naturalSortKey(input: String): String =
         Regex("""\d+""").replace(input) { it.value.padStart(5, '0') }
-
-    private fun jsonStr(value: String): String =
-        "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
 }

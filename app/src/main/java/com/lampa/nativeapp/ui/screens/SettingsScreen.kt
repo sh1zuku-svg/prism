@@ -1,5 +1,6 @@
 package com.lampa.nativeapp.ui.screens
 
+import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -9,19 +10,23 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Error
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -30,7 +35,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -40,17 +44,27 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.lampa.nativeapp.AppContainer
 import com.lampa.nativeapp.data.model.AccentPalette
@@ -59,8 +73,10 @@ import com.lampa.nativeapp.data.model.LinkUseMode
 import com.lampa.nativeapp.data.model.MirrorStatus
 import com.lampa.nativeapp.data.model.ParserType
 import com.lampa.nativeapp.data.model.ResumeMode
+import com.lampa.nativeapp.data.model.StartPage
 import com.lampa.nativeapp.data.model.ThemeMode
 import com.lampa.nativeapp.data.remote.TorrentTitleParser
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -69,11 +85,14 @@ fun SettingsScreen(
     container: AppContainer,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val settings by container.settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
     val scope = rememberCoroutineScope()
 
     var mirrorStatuses by remember { mutableStateOf<List<MirrorStatus>>(emptyList()) }
     var checkingMirrors by remember { mutableStateOf(false) }
+    var checkingTorrServer by remember { mutableStateOf(false) }
     var torrStatusText by remember { mutableStateOf<String?>(null) }
 
     var backupJsonDialog by remember { mutableStateOf<String?>(null) }
@@ -103,6 +122,8 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .navigationBarsPadding()
+                .imePadding()
         ) {
             // 1. Material You & Theme
             item {
@@ -171,6 +192,17 @@ fun SettingsScreen(
             // 2. Interface & Content Filters
             item {
                 SettingsSection("Интерфейс и каталог") {
+                    Text("Стартовый экран", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        StartPage.entries.forEach { sp ->
+                            FilterChip(
+                                selected = settings.startPage == sp,
+                                onClick = { update { it.copy(startPage = sp) } },
+                                label = { Text(sp.label) }
+                            )
+                        }
+                    }
+
                     Text("Основной источник", style = MaterialTheme.typography.labelLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("tmdb" to "TMDB", "cub" to "CUB").forEach { (key, label) ->
@@ -224,11 +256,15 @@ fun SettingsScreen(
                 SettingsSection("Зеркала CUB и TMDB Прокси") {
                     Text("Текущее зеркало: ${settings.cubDomain}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
                     OutlinedButton(
+                        enabled = !checkingMirrors,
                         onClick = {
                             scope.launch {
                                 checkingMirrors = true
-                                mirrorStatuses = container.mirrors.checkAllMirrors()
-                                checkingMirrors = false
+                                try {
+                                    mirrorStatuses = runCatching { container.mirrors.checkAllMirrors() }.getOrDefault(emptyList())
+                                } finally {
+                                    checkingMirrors = false
+                                }
                             }
                         },
                         modifier = Modifier.fillMaxWidth()
@@ -257,12 +293,16 @@ fun SettingsScreen(
                         update { it.copy(useTmdbProxy = v) }
                     }
                     if (settings.useTmdbProxy) {
-                        SettingsTextField("TMDB API Proxy URL", settings.tmdbProxyApi) { v ->
-                            update { it.copy(tmdbProxyApi = v) }
-                        }
-                        SettingsTextField("TMDB Image Proxy URL", settings.tmdbProxyImage) { v ->
-                            update { it.copy(tmdbProxyImage = v) }
-                        }
+                        SettingsTextField(
+                            label = "TMDB API Proxy URL",
+                            value = settings.tmdbProxyApi,
+                            keyboardType = KeyboardType.Uri
+                        ) { v -> update { it.copy(tmdbProxyApi = v.trim()) } }
+                        SettingsTextField(
+                            label = "TMDB Image Proxy URL",
+                            value = settings.tmdbProxyImage,
+                            keyboardType = KeyboardType.Uri
+                        ) { v -> update { it.copy(tmdbProxyImage = v.trim()) } }
                     }
                 }
             }
@@ -274,9 +314,10 @@ fun SettingsScreen(
                         update { it.copy(useExternalPlayer = v) }
                     }
                     if (settings.useExternalPlayer) {
-                        SettingsTextField("Пакет плеера (опционально)", settings.externalPlayerPackage) { v ->
-                            update { it.copy(externalPlayerPackage = v) }
-                        }
+                        SettingsTextField(
+                            label = "Пакет плеера (опционально)",
+                            value = settings.externalPlayerPackage
+                        ) { v -> update { it.copy(externalPlayerPackage = v.trim()) } }
                     }
                     Text("Продолжение с таймкода", style = MaterialTheme.typography.labelLarge)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -320,25 +361,43 @@ fun SettingsScreen(
                         update { it.copy(parseInGlobalSearch = v) }
                     }
                     if (settings.parserType == ParserType.JACKETT) {
-                        SettingsTextField("Jackett URL (основная)", settings.jackettUrl) { v ->
-                            update { it.copy(jackettUrl = v) }
-                        }
-                        SettingsTextField("Jackett API Key", settings.jackettKey) { v ->
-                            update { it.copy(jackettKey = v) }
-                        }
-                        SettingsTextField("Jackett URL (резервная)", settings.jackettUrlTwo) { v ->
-                            update { it.copy(jackettUrlTwo = v) }
-                        }
-                        SettingsTextField("Jackett API Key 2", settings.jackettKeyTwo) { v ->
-                            update { it.copy(jackettKeyTwo = v) }
-                        }
+                        SettingsTextField(
+                            label = "Jackett URL (основная)",
+                            value = settings.jackettUrl,
+                            keyboardType = KeyboardType.Uri
+                        ) { v -> update { it.copy(jackettUrl = v.trim()) } }
+                        SettingsTextField(
+                            label = "Jackett API Key",
+                            value = settings.jackettKey
+                        ) { v -> update { it.copy(jackettKey = v.trim()) } }
+                        SettingsTextField(
+                            label = "Jackett URL (резервная)",
+                            value = settings.jackettUrlTwo,
+                            keyboardType = KeyboardType.Uri
+                        ) { v -> update { it.copy(jackettUrlTwo = v.trim()) } }
+                        SettingsTextField(
+                            label = "Jackett API Key 2",
+                            value = settings.jackettKeyTwo
+                        ) { v -> update { it.copy(jackettKeyTwo = v.trim()) } }
                     } else if (settings.parserType == ParserType.PROWLARR) {
-                        SettingsTextField("Prowlarr URL", settings.prowlarrUrl) { v ->
-                            update { it.copy(prowlarrUrl = v) }
-                        }
-                        SettingsTextField("Prowlarr API Key", settings.prowlarrKey) { v ->
-                            update { it.copy(prowlarrKey = v) }
-                        }
+                        SettingsTextField(
+                            label = "Prowlarr URL (основная)",
+                            value = settings.prowlarrUrl,
+                            keyboardType = KeyboardType.Uri
+                        ) { v -> update { it.copy(prowlarrUrl = v.trim()) } }
+                        SettingsTextField(
+                            label = "Prowlarr API Key",
+                            value = settings.prowlarrKey
+                        ) { v -> update { it.copy(prowlarrKey = v.trim()) } }
+                        SettingsTextField(
+                            label = "Prowlarr URL (резервная)",
+                            value = settings.prowlarrUrlTwo,
+                            keyboardType = KeyboardType.Uri
+                        ) { v -> update { it.copy(prowlarrUrlTwo = v.trim()) } }
+                        SettingsTextField(
+                            label = "Prowlarr API Key 2",
+                            value = settings.prowlarrKeyTwo
+                        ) { v -> update { it.copy(prowlarrKeyTwo = v.trim()) } }
                     }
                     Text("Режим ссылок парсера", style = MaterialTheme.typography.labelLarge)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -359,22 +418,41 @@ fun SettingsScreen(
                     SettingsSwitch("Внешнее приложение TorrServe", "Передавать magnet напрямую в приложение", settings.useExternalTorrServeApp) { v ->
                         update { it.copy(useExternalTorrServeApp = v) }
                     }
-                    SettingsTextField("TorrServer URL (основной, например http://192.168.1.10:8090)", settings.torrserverUrl) { v ->
-                        update { it.copy(torrserverUrl = v) }
+                    SettingsTextField(
+                        label = "TorrServer URL (основной, например http://192.168.1.10:8090)",
+                        value = settings.torrserverUrl,
+                        keyboardType = KeyboardType.Uri
+                    ) { v -> update { it.copy(torrserverUrl = v.trim()) } }
+                    SettingsTextField(
+                        label = "TorrServer URL 2",
+                        value = settings.torrserverUrlTwo,
+                        keyboardType = KeyboardType.Uri
+                    ) { v -> update { it.copy(torrserverUrlTwo = v.trim()) } }
+
+                    Text("Активная ссылка TorrServer", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(LinkUseMode.ONE, LinkUseMode.TWO).forEach { lm ->
+                            FilterChip(
+                                selected = settings.torrserverUseLink == lm,
+                                onClick = { update { it.copy(torrserverUseLink = lm) } },
+                                label = { Text(lm.label) }
+                            )
+                        }
                     }
-                    SettingsTextField("TorrServer URL 2", settings.torrserverUrlTwo) { v ->
-                        update { it.copy(torrserverUrlTwo = v) }
-                    }
+
                     SettingsSwitch("Авторизация Basic Auth", "", settings.torrserverAuthEnabled) { v ->
                         update { it.copy(torrserverAuthEnabled = v) }
                     }
                     if (settings.torrserverAuthEnabled) {
-                        SettingsTextField("Логин", settings.torrserverLogin) { v ->
-                            update { it.copy(torrserverLogin = v) }
-                        }
-                        SettingsTextField("Пароль", settings.torrserverPassword) { v ->
-                            update { it.copy(torrserverPassword = v) }
-                        }
+                        SettingsTextField(
+                            label = "Логин",
+                            value = settings.torrserverLogin
+                        ) { v -> update { it.copy(torrserverLogin = v) } }
+                        SettingsTextField(
+                            label = "Пароль",
+                            value = settings.torrserverPassword,
+                            isPassword = true
+                        ) { v -> update { it.copy(torrserverPassword = v) } }
                     }
                     SettingsSwitch("Предзагрузка буфера", "", settings.torrserverPreload) { v ->
                         update { it.copy(torrserverPreload = v) }
@@ -386,19 +464,31 @@ fun SettingsScreen(
                         update { it.copy(torrserverTrackTimecode = v) }
                     }
                     OutlinedButton(
+                        enabled = !checkingTorrServer,
                         onClick = {
                             scope.launch {
-                                val st = container.torrServer.checkStatus()
-                                torrStatusText = if (st.connected) {
-                                    "Подключено! Кэш: ${TorrentTitleParser.formatBytes(st.cacheSizeBytes)} • GStreamer: ${if (st.gstreamerAvailable) "Да" else "Нет"}"
-                                } else {
-                                    st.errorMessage
+                                checkingTorrServer = true
+                                try {
+                                    val st = runCatching { container.torrServer.checkStatus() }
+                                        .getOrElse {
+                                            com.lampa.nativeapp.data.model.TorrServerStatus(
+                                                connected = false,
+                                                errorMessage = it.localizedMessage ?: "Ошибка подключения"
+                                            )
+                                        }
+                                    torrStatusText = if (st.connected) {
+                                        "Подключено! Кэш: ${TorrentTitleParser.formatBytes(st.cacheSizeBytes)} • GStreamer: ${if (st.gstreamerAvailable) "Да" else "Нет"}"
+                                    } else {
+                                        st.errorMessage
+                                    }
+                                } finally {
+                                    checkingTorrServer = false
                                 }
                             }
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Проверить TorrServer")
+                        Text(if (checkingTorrServer) "Проверяем подключение..." else "Проверить TorrServer")
                     }
                     torrStatusText?.let {
                         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
@@ -408,7 +498,7 @@ fun SettingsScreen(
 
             // 7. Backup & Parental Control
             item {
-                SettingsSection("Резервное копирование и безопасность") {
+                SettingsSection("Резервное копирование") {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(
                             onClick = {
@@ -440,13 +530,40 @@ fun SettingsScreen(
             onDismissRequest = { backupJsonDialog = null },
             title = { Text("Резервная копия JSON") },
             text = {
-                OutlinedTextField(
-                    value = jsonText,
-                    onValueChange = {},
-                    readOnly = true,
-                    maxLines = 10,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = jsonText,
+                        onValueChange = {},
+                        readOnly = true,
+                        maxLines = 8,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(jsonText))
+                                importStatus = "JSON скопирован в буфер обмена"
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Text(" Копировать")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, jsonText)
+                                }
+                                runCatching { context.startActivity(Intent.createChooser(sendIntent, "Экспорт Lampa")) }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Text(" Поделиться")
+                        }
+                    }
+                }
             },
             confirmButton = {
                 TextButton(onClick = { backupJsonDialog = null }) { Text("Закрыть") }
@@ -456,7 +573,10 @@ fun SettingsScreen(
 
     if (importJsonDialog) {
         AlertDialog(
-            onDismissRequest = { importJsonDialog = false },
+            onDismissRequest = {
+                importJsonDialog = false
+                importDraft = ""
+            },
             title = { Text("Импорт резервной копии") },
             text = {
                 OutlinedTextField(
@@ -469,16 +589,20 @@ fun SettingsScreen(
             },
             confirmButton = {
                 Button(onClick = {
+                    val draft = importDraft
+                    importJsonDialog = false
+                    importDraft = ""
                     scope.launch {
-                        val res = container.repository.importBackupJson(importDraft)
+                        val res = container.repository.importBackupJson(draft)
                         importStatus = if (res.isSuccess) "Данные импортированы" else "Ошибка формата JSON"
-                        importJsonDialog = false
-                        importDraft = ""
                     }
                 }) { Text("Импортировать") }
             },
             dismissButton = {
-                TextButton(onClick = { importJsonDialog = false }) { Text("Отмена") }
+                TextButton(onClick = {
+                    importJsonDialog = false
+                    importDraft = ""
+                }) { Text("Отмена") }
             }
         )
     }
@@ -530,17 +654,60 @@ private fun SettingsSwitch(
     }
 }
 
+/**
+ * Keeps synchronous local state for Compose IME composition so fast typing or
+ * predictive keyboards never lose/scramble characters while DataStore saves asynchronously.
+ */
 @Composable
 private fun SettingsTextField(
     label: String,
     value: String,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    isPassword: Boolean = false,
     onValueChange: (String) -> Unit
 ) {
+    val focusManager = LocalFocusManager.current
+    var text by rememberSaveable { mutableStateOf(value) }
+    var isFocused by remember { mutableStateOf(false) }
+
+    LaunchedEffect(value) {
+        if (!isFocused && value != text) {
+            text = value
+        }
+    }
+
+    LaunchedEffect(text) {
+        if (text != value) {
+            delay(350L)
+            onValueChange(text)
+        }
+    }
+
     OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
+        value = text,
+        onValueChange = { text = it },
         label = { Text(label) },
         singleLine = true,
-        modifier = Modifier.fillMaxWidth()
+        visualTransformation = if (isPassword) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(
+            keyboardType = if (isPassword) KeyboardType.Password else keyboardType,
+            autoCorrectEnabled = false,
+            imeAction = ImeAction.Done
+        ),
+        keyboardActions = KeyboardActions(
+            onDone = {
+                onValueChange(text)
+                focusManager.clearFocus()
+            }
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .onFocusChanged { state ->
+                val wasFocused = isFocused
+                isFocused = state.isFocused
+                if (wasFocused && !state.isFocused && text != value) {
+                    onValueChange(text)
+                }
+            }
     )
 }

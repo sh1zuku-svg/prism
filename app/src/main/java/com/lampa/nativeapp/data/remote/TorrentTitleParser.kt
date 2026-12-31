@@ -32,9 +32,7 @@ object TorrentTitleParser {
         val is3d = Regex("""\b(3d|bd3d|hsbs|hou)\b""").containsMatchIn(lower)
         val hasSubs = Regex("""\b(sub|subs|субтитры)\b""").containsMatchIn(lower)
 
-        val voices = KNOWN_VOICES.filter { v ->
-            lower.contains(v.lowercase())
-        }
+        val voices = KNOWN_VOICES.filter { v -> lower.contains(v.lowercase()) }
 
         val languages = buildList {
             if (Regex("""\b(rus|ru|рус|дубляж|лицензия)\b""").containsMatchIn(lower)) add("Русский")
@@ -91,7 +89,9 @@ object TorrentTitleParser {
     }
 
     fun parseSizeToBytes(sizeText: String): Long {
-        val clean = sizeText.trim()
+        val trimmed = sizeText.trim()
+        trimmed.toLongOrNull()?.let { return it }
+        val clean = trimmed
             .replace("GCiB", "GB", ignoreCase = true)
             .replace("GiB", "GB", ignoreCase = true)
             .replace("MCiB", "MB", ignoreCase = true)

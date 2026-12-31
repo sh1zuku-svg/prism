@@ -3,25 +3,27 @@ package com.lampa.nativeapp.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -46,11 +48,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
@@ -69,6 +74,7 @@ import com.lampa.nativeapp.ui.components.MediaCarouselRow
 import com.lampa.nativeapp.ui.components.SectionHeader
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.net.URLEncoder
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -79,11 +85,12 @@ fun SearchScreen(
     onOpenMoreList: (String, String, String, MediaType) -> Unit,
     onOpenTorrentSearch: (MediaType, Int, String, String, String) -> Unit
 ) {
+    val focusManager = LocalFocusManager.current
     val settings by container.settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
     val history by container.repository.observeSearchHistory().collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
 
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     var movieResults by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var tvResults by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var personResults by remember { mutableStateOf<List<CastMember>>(emptyList()) }
@@ -101,22 +108,28 @@ fun SearchScreen(
             return@LaunchedEffect
         }
         isSearching = true
-        delay(420L)
-        container.repository.recordSearchQuery(trimmed)
-        val (movies, tvs, persons) = container.tmdbApi.searchMulti(trimmed)
-        movieResults = movies.results
-        tvResults = tvs.results
-        personResults = persons.results
+        try {
+            delay(480L)
+            val (movies, tvs, persons) = container.tmdbApi.searchMulti(trimmed)
+            movieResults = movies.results
+            tvResults = tvs.results
+            personResults = persons.results
 
-        if (settings.parseInGlobalSearch) {
-            val outcome = container.torrentParser.search(trimmed, null)
-            torrentResults = (outcome as? TorrentParserClient.SearchOutcome.Success)
-                ?.results?.sortedByDescending { it.seeders }?.take(8).orEmpty()
-        } else {
-            torrentResults = emptyList()
+            if (settings.parseInGlobalSearch) {
+                val outcome = container.torrentParser.search(trimmed, null)
+                torrentResults = (outcome as? TorrentParserClient.SearchOutcome.Success)
+                    ?.results?.sortedByDescending { it.seeders }?.take(8).orEmpty()
+            } else {
+                torrentResults = emptyList()
+            }
+        } catch (_: Exception) {
+            // Keep UI responsive on network/cancellation errors
+        } finally {
+            isSearching = false
         }
-        isSearching = false
     }
+
+    val trimmedQuery = query.trim()
 
     Scaffold(
         topBar = { TopAppBar(title = { Text("Поиск") }) }
@@ -125,6 +138,7 @@ fun SearchScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .imePadding()
         ) {
             OutlinedTextField(
                 value = query,
@@ -139,13 +153,22 @@ fun SearchScreen(
                     }
                 },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(
+                    onSearch = {
+                        if (trimmedQuery.length >= 2) {
+                            scope.launch { container.repository.recordSearchQuery(trimmedQuery) }
+                        }
+                        focusManager.clearFocus()
+                    }
+                ),
                 shape = RoundedCornerShape(28.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp)
             )
 
-            if (query.trim().length < 2) {
+            if (trimmedQuery.length < 2) {
                 if (history.isEmpty()) {
                     EmptyOrErrorState(
                         title = "Поиск по базе TMDB и торрентам",
@@ -191,9 +214,9 @@ fun SearchScreen(
                     }
                 }
             } else if (isSearching) {
-                LoadingCenter("Ищем «$query»...")
+                LoadingCenter("Ищем «$trimmedQuery»...")
             } else if (movieResults.isEmpty() && tvResults.isEmpty() && personResults.isEmpty() && torrentResults.isEmpty()) {
-                EmptyOrErrorState("По запросу «$query» ничего не найдено")
+                EmptyOrErrorState("По запросу «$trimmedQuery» ничего не найдено")
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -201,34 +224,44 @@ fun SearchScreen(
                 ) {
                     if (movieResults.isNotEmpty()) {
                         item("movies") {
+                            val encoded = remember(trimmedQuery) { URLEncoder.encode(trimmedQuery, "UTF-8") }
                             MediaCarouselRow(
                                 row = ContentRow(
                                     id = "search_movies",
                                     title = "Фильмы",
                                     items = movieResults,
-                                    categoryUrl = "search/movie?query=${java.net.URLEncoder.encode(query.trim(), "UTF-8")}"
+                                    categoryUrl = "search/movie?query=$encoded"
                                 ),
                                 settings = settings,
-                                onItemClick = { onOpenDetail(it.mediaType, it.id) },
+                                onItemClick = {
+                                    scope.launch { container.repository.recordSearchQuery(trimmedQuery) }
+                                    onOpenDetail(it.mediaType, it.id)
+                                },
                                 onMoreClick = {
-                                    onOpenMoreList("tmdb", "search/movie?query=${java.net.URLEncoder.encode(query.trim(), "UTF-8")}", "Фильмы: $query", MediaType.MOVIE)
+                                    scope.launch { container.repository.recordSearchQuery(trimmedQuery) }
+                                    onOpenMoreList("tmdb", "search/movie?query=$encoded", "Фильмы: $trimmedQuery", MediaType.MOVIE)
                                 }
                             )
                         }
                     }
                     if (tvResults.isNotEmpty()) {
                         item("tvs") {
+                            val encoded = remember(trimmedQuery) { URLEncoder.encode(trimmedQuery, "UTF-8") }
                             MediaCarouselRow(
                                 row = ContentRow(
                                     id = "search_tvs",
                                     title = "Сериалы",
                                     items = tvResults,
-                                    categoryUrl = "search/tv?query=${java.net.URLEncoder.encode(query.trim(), "UTF-8")}"
+                                    categoryUrl = "search/tv?query=$encoded"
                                 ),
                                 settings = settings,
-                                onItemClick = { onOpenDetail(it.mediaType, it.id) },
+                                onItemClick = {
+                                    scope.launch { container.repository.recordSearchQuery(trimmedQuery) }
+                                    onOpenDetail(it.mediaType, it.id)
+                                },
                                 onMoreClick = {
-                                    onOpenMoreList("tmdb", "search/tv?query=${java.net.URLEncoder.encode(query.trim(), "UTF-8")}", "Сериалы: $query", MediaType.TV)
+                                    scope.launch { container.repository.recordSearchQuery(trimmedQuery) }
+                                    onOpenMoreList("tmdb", "search/tv?query=$encoded", "Сериалы: $trimmedQuery", MediaType.TV)
                                 }
                             )
                         }
@@ -245,7 +278,10 @@ fun SearchScreen(
                                         modifier = Modifier
                                             .width(92.dp)
                                             .clip(RoundedCornerShape(12.dp))
-                                            .clickable { onOpenPerson(person.id) },
+                                            .clickable {
+                                                scope.launch { container.repository.recordSearchQuery(trimmedQuery) }
+                                                onOpenPerson(person.id)
+                                            },
                                         horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
                                         SubcomposeAsyncImage(
@@ -274,12 +310,18 @@ fun SearchScreen(
                         item("torrents_header") {
                             SectionHeader(
                                 title = "Торренты (парсер)",
-                                onMoreClick = { onOpenTorrentSearch(MediaType.MOVIE, 0, query.trim(), "", "") }
+                                onMoreClick = {
+                                    scope.launch { container.repository.recordSearchQuery(trimmedQuery) }
+                                    onOpenTorrentSearch(MediaType.MOVIE, 0, trimmedQuery, "", "")
+                                }
                             )
                         }
-                        items(torrentResults, key = { it.hash + it.tracker }) { t ->
+                        itemsIndexed(torrentResults, key = { idx, t -> "${idx}_${t.hash}_${t.tracker}" }) { _, t ->
                             Card(
-                                onClick = { onOpenTorrentSearch(MediaType.MOVIE, 0, query.trim(), "", "") },
+                                onClick = {
+                                    scope.launch { container.repository.recordSearchQuery(trimmedQuery) }
+                                    onOpenTorrentSearch(MediaType.MOVIE, 0, trimmedQuery, "", "")
+                                },
                                 shape = RoundedCornerShape(16.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                                 modifier = Modifier

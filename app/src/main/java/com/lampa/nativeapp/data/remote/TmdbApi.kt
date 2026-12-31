@@ -22,15 +22,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.longOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLEncoder
@@ -87,23 +79,6 @@ class TmdbApi(
             GenreItem(37, "Вестерн")
         )
 
-        val KEYWORDS_MOVIE = listOf(
-            9663 to "Сиквелы",
-            9717 to "По комиксам",
-            9882 to "Космос",
-            10349 to "Выживание",
-            12377 to "Зомби",
-            10873 to "Школа",
-            9748 to "Месть",
-            703 to "Детектив",
-            14544 to "Роботы",
-            3133 to "Вампиры",
-            9951 to "Пришельцы",
-            6149 to "Полиция",
-            470 to "Шпионы",
-            10617 to "Катастрофы"
-        )
-
         private val TITLE_FILTER_WORDS = listOf(
             "путин", "россия", "putin", "russia", "лукашенко", "lukashenko",
             "навальный", "navalny", "буча", "мариуполь", "гомосекс", "homosex", "кремль"
@@ -121,11 +96,12 @@ class TmdbApi(
         )
 
         fun imageUrl(path: String?, size: String = "w300", settings: AppSettings? = null): String {
-            if (path.isNullOrBlank()) return ""
+            if (path.isNullOrBlank() || path == "null") return ""
             val clean = if (path.startsWith("/")) path else "/$path"
             val raw = "https://image.tmdb.org/t/p/$size$clean"
-            return if (settings?.useTmdbProxy == true && settings.tmdbProxyImage.isNotBlank()) {
-                "${settings.tmdbProxyImage.trim().trimEnd('/')}/$raw"
+            val proxyBase = normalizeBaseUrl(settings?.tmdbProxyImage.orEmpty(), "https")
+            return if (settings?.useTmdbProxy == true && proxyBase.isNotBlank()) {
+                "$proxyBase/$raw"
             } else {
                 raw
             }
@@ -140,7 +116,7 @@ class TmdbApi(
             settings: AppSettings,
             isWide: Boolean = false
         ): List<MediaItem> {
-            val arr = obj["results"]?.jsonArray ?: return emptyList()
+            val arr = obj["results"].asArrayOrNull() ?: return emptyList()
             return parseJsonArrayStatic(arr, defaultType, settings, isWide)
         }
 
@@ -152,7 +128,8 @@ class TmdbApi(
         ): List<MediaItem> {
             val today = todayDateString()
             return arr.mapNotNull { el ->
-                val item = parseMediaObjectStatic(el.jsonObject, defaultType, settings, isWide) ?: return@mapNotNull null
+                val obj = el.asObjectOrNull() ?: return@mapNotNull null
+                val item = parseMediaObjectStatic(obj, defaultType, settings, isWide) ?: return@mapNotNull null
                 if (!settings.showAdultContent && item.adult) return@mapNotNull null
                 if (settings.onlyReleased && item.releaseDate.isNotBlank() && item.releaseDate > today) return@mapNotNull null
                 val titleLower = item.title.lowercase()
@@ -167,43 +144,43 @@ class TmdbApi(
             settings: AppSettings,
             isWide: Boolean = false
         ): MediaItem? {
-            val id = obj["id"]?.jsonPrimitive?.intOrNull ?: return null
-            val mediaTypeStr = obj["media_type"]?.jsonPrimitive?.content
-            val hasName = obj.containsKey("name") || obj.containsKey("first_air_date")
+            val id = obj["id"].asIntOrNull() ?: return null
+            val mediaTypeStr = obj["media_type"].asStringOrNull()
+            val hasTvTitle = obj["name"].asStringOrNull() != null || obj["first_air_date"].asStringOrNull() != null
             val type = when {
                 mediaTypeStr == "tv" -> MediaType.TV
                 mediaTypeStr == "movie" -> MediaType.MOVIE
-                hasName -> MediaType.TV
+                hasTvTitle -> MediaType.TV
                 else -> defaultType
             }
-            val title = (obj["title"] ?: obj["name"])?.jsonPrimitive?.content?.takeIf { it != "null" } ?: return null
-            val originalTitle = (obj["original_title"] ?: obj["original_name"])?.jsonPrimitive?.content?.takeIf { it != "null" }.orEmpty()
-            val releaseDate = (obj["release_date"] ?: obj["first_air_date"])?.jsonPrimitive?.content?.takeIf { it != "null" }.orEmpty()
+            val title = obj["title"].asStringOrNull() ?: obj["name"].asStringOrNull() ?: return null
+            val originalTitle = obj["original_title"].asStringOrNull() ?: obj["original_name"].asStringOrNull().orEmpty()
+            val releaseDate = obj["release_date"].asStringOrNull() ?: obj["first_air_date"].asStringOrNull().orEmpty()
 
-            val genreIds = obj["genre_ids"]?.jsonArray?.mapNotNull { it.jsonPrimitive.intOrNull }
-                ?: obj["genres"]?.jsonArray?.mapNotNull { it.jsonObject["id"]?.jsonPrimitive?.intOrNull }
+            val genreIds = obj["genre_ids"].asArrayOrNull()?.mapNotNull { it.asIntOrNull() }
+                ?: obj["genres"].asArrayOrNull()?.mapNotNull { it.asObjectOrNull()?.get("id").asIntOrNull() }
                 ?: emptyList()
 
             return MediaItem(
                 id = id,
                 title = title,
                 originalTitle = originalTitle,
-                overview = obj["overview"]?.jsonPrimitive?.content?.takeIf { it != "null" }.orEmpty(),
-                posterPath = obj["poster_path"]?.jsonPrimitive?.content?.takeIf { it != "null" },
-                backdropPath = obj["backdrop_path"]?.jsonPrimitive?.content?.takeIf { it != "null" },
+                overview = obj["overview"].asStringOrNull().orEmpty(),
+                posterPath = obj["poster_path"].asStringOrNull(),
+                backdropPath = obj["backdrop_path"].asStringOrNull(),
                 releaseDate = releaseDate,
-                voteAverage = obj["vote_average"]?.jsonPrimitive?.doubleOrNull ?: 0.0,
-                voteCount = obj["vote_count"]?.jsonPrimitive?.intOrNull ?: 0,
+                voteAverage = obj["vote_average"].asDoubleOrNull() ?: 0.0,
+                voteCount = obj["vote_count"].asIntOrNull() ?: 0,
                 mediaType = type,
                 genreIds = genreIds,
-                originalLanguage = obj["original_language"]?.jsonPrimitive?.content?.takeIf { it != "null" }.orEmpty(),
-                popularity = obj["popularity"]?.jsonPrimitive?.doubleOrNull ?: 0.0,
-                adult = obj["adult"]?.jsonPrimitive?.booleanOrNull ?: false,
-                source = obj["source"]?.jsonPrimitive?.content?.takeIf { it != "null" } ?: "tmdb",
-                imdbId = obj["imdb_id"]?.jsonPrimitive?.content?.takeIf { it != "null" },
-                imdbRating = obj["imdb_rating"]?.jsonPrimitive?.content?.takeIf { it != "null" },
-                kpRating = obj["kp_rating"]?.jsonPrimitive?.content?.takeIf { it != "null" },
-                releaseQuality = obj["release_quality"]?.jsonPrimitive?.content?.takeIf { it != "null" },
+                originalLanguage = obj["original_language"].asStringOrNull().orEmpty(),
+                popularity = obj["popularity"].asDoubleOrNull() ?: 0.0,
+                adult = obj["adult"].asBooleanOrNull() ?: false,
+                source = obj["source"].asStringOrNull() ?: "tmdb",
+                imdbId = obj["imdb_id"].asStringOrNull(),
+                imdbRating = obj["imdb_rating"].asStringOrNull(),
+                kpRating = obj["kp_rating"].asStringOrNull(),
+                releaseQuality = obj["release_quality"].asStringOrNull(),
                 isWide = isWide
             )
         }
@@ -213,8 +190,9 @@ class TmdbApi(
         val separator = if ('?' in path) '&' else '?'
         val lang = overrideLang ?: settings.tmdbLanguage.ifBlank { "ru" }
         val base = "https://api.themoviedb.org/3/$path${separator}api_key=$API_KEY&language=$lang"
-        return if (settings.useTmdbProxy && settings.tmdbProxyApi.isNotBlank()) {
-            "${settings.tmdbProxyApi.trim().trimEnd('/')}/$base"
+        val proxyBase = normalizeBaseUrl(settings.tmdbProxyApi, "https")
+        return if (settings.useTmdbProxy && proxyBase.isNotBlank()) {
+            "$proxyBase/$base"
         } else {
             base
         }
@@ -224,18 +202,17 @@ class TmdbApi(
         withContext(Dispatchers.IO) {
             val settings = settingsRepository.currentSettings()
             val url = buildApiUrl(path, settings, overrideLang)
-            val req = Request.Builder().url(url).get().build()
             runCatching {
+                val req = Request.Builder().url(url).get().build()
                 client.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@use null
                     val body = resp.body?.string() ?: return@use null
-                    json.parseToJsonElement(body).jsonObject
+                    json.parseToJsonElement(body).asObjectOrNull()
                 }
             }.getOrNull()
         }
 
-    private fun todayString(): String =
-        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+    private fun todayString(): String = todayDateString()
 
     private fun daysAgoString(days: Int): String =
         SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(System.currentTimeMillis() - days * 86_400_000L))
@@ -294,12 +271,13 @@ class TmdbApi(
             else -> MediaType.MOVIE
         }
         val baseType = mediaType.apiValue
+        val genreList = buildList {
+            if (category in listOf("cartoon", "multtv", "anime")) add(16)
+            if (genreId != null && genreId !in this) add(genreId)
+        }
         val extra = buildString {
-            when (category) {
-                "cartoon", "multtv" -> append("&with_genres=16")
-                "anime" -> append("&with_genres=16&with_original_language=ja")
-            }
-            if (genreId != null) append("&with_genres=$genreId")
+            if (genreList.isNotEmpty()) append("&with_genres=${genreList.joinToString(",")}")
+            if (category == "anime") append("&with_original_language=ja")
         }
 
         val currentYear = SimpleDateFormat("yyyy", Locale.US).format(Date()).toIntOrNull() ?: 2026
@@ -335,9 +313,9 @@ class TmdbApi(
         val sep = if ('?' in path) '&' else '?'
         val obj = getJson("$path${sep}page=$page") ?: return PagedResult(page, page, 0, emptyList())
         return PagedResult(
-            page = obj["page"]?.jsonPrimitive?.intOrNull ?: page,
-            totalPages = obj["total_pages"]?.jsonPrimitive?.intOrNull ?: 1,
-            totalResults = obj["total_results"]?.jsonPrimitive?.intOrNull ?: 0,
+            page = obj["page"].asIntOrNull() ?: page,
+            totalPages = obj["total_pages"].asIntOrNull() ?: 1,
+            totalResults = obj["total_results"].asIntOrNull() ?: 0,
             results = parseResults(obj, defaultType, settings)
         )
     }
@@ -349,13 +327,19 @@ class TmdbApi(
         val endpoint = if (isTv) "discover/tv" else "discover/movie"
         val dateField = if (isTv) "first_air_date" else "primary_release_date"
 
+        val sortParam = if (isTv && filter.sortBy == "primary_release_date.desc") {
+            "first_air_date.desc"
+        } else {
+            filter.sortBy
+        }
+
         val genres = filter.genreIds.toMutableList()
         if (filter.category in listOf("multmovie", "multtv", "anime") && 16 !in genres) {
             genres.add(0, 16)
         }
 
         val query = buildString {
-            append("$endpoint?sort_by=${filter.sortBy}&page=$page")
+            append("$endpoint?sort_by=$sortParam&page=$page")
             if (genres.isNotEmpty()) append("&with_genres=${genres.joinToString(",")}")
             if (filter.category == "anime") append("&with_original_language=ja")
             else if (!filter.language.isNullOrBlank()) append("&with_original_language=${filter.language}")
@@ -370,53 +354,57 @@ class TmdbApi(
 
         val obj = getJson(query) ?: return PagedResult(page, page, 0, emptyList())
         return PagedResult(
-            page = obj["page"]?.jsonPrimitive?.intOrNull ?: page,
-            totalPages = obj["total_pages"]?.jsonPrimitive?.intOrNull ?: 1,
-            totalResults = obj["total_results"]?.jsonPrimitive?.intOrNull ?: 0,
+            page = obj["page"].asIntOrNull() ?: page,
+            totalPages = obj["total_pages"].asIntOrNull() ?: 1,
+            totalResults = obj["total_results"].asIntOrNull() ?: 0,
             results = parseResults(obj, mediaType, settings)
         )
     }
 
     suspend fun searchMulti(query: String, page: Int = 1): Triple<PagedResult<MediaItem>, PagedResult<MediaItem>, PagedResult<CastMember>> = coroutineScope {
-        val settings = settingsRepository.currentSettings()
         val encoded = withContext(Dispatchers.IO) { URLEncoder.encode(query.trim(), "UTF-8") }
         val movieDeferred = async { loadListPage("search/movie?query=$encoded", page, MediaType.MOVIE) }
         val tvDeferred = async { loadListPage("search/tv?query=$encoded", page, MediaType.TV) }
         val personDeferred = async {
             val obj = getJson("search/person?query=$encoded&page=$page")
-            val people = obj?.get("results")?.jsonArray?.mapNotNull { el ->
-                val p = el.jsonObject
-                val id = p["id"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
-                val name = p["name"]?.jsonPrimitive?.content ?: return@mapNotNull null
+            val people = obj?.get("results").asArrayOrNull()?.mapNotNull { el ->
+                val p = el.asObjectOrNull() ?: return@mapNotNull null
+                val id = p["id"].asIntOrNull() ?: return@mapNotNull null
+                val name = p["name"].asStringOrNull() ?: return@mapNotNull null
                 CastMember(
                     id = id,
                     name = name,
-                    character = p["known_for_department"]?.jsonPrimitive?.content ?: "",
-                    profilePath = p["profile_path"]?.jsonPrimitive?.content?.takeIf { it != "null" }
+                    character = p["known_for_department"].asStringOrNull().orEmpty(),
+                    profilePath = p["profile_path"].asStringOrNull()
                 )
             }.orEmpty()
-            PagedResult(page, obj?.get("total_pages")?.jsonPrimitive?.intOrNull ?: 1, people.size, people)
+            PagedResult(
+                page = page,
+                totalPages = obj?.get("total_pages").asIntOrNull() ?: 1,
+                totalResults = obj?.get("total_results").asIntOrNull() ?: people.size,
+                results = people
+            )
         }
         Triple(movieDeferred.await(), tvDeferred.await(), personDeferred.await())
     }
 
     suspend fun loadPopularPersons(page: Int = 1): PagedResult<CastMember> {
         val obj = getJson("person/popular?page=$page") ?: return PagedResult(page, page, 0, emptyList())
-        val people = obj["results"]?.jsonArray?.mapNotNull { el ->
-            val p = el.jsonObject
-            val id = p["id"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
-            val name = p["name"]?.jsonPrimitive?.content ?: return@mapNotNull null
+        val people = obj["results"].asArrayOrNull()?.mapNotNull { el ->
+            val p = el.asObjectOrNull() ?: return@mapNotNull null
+            val id = p["id"].asIntOrNull() ?: return@mapNotNull null
+            val name = p["name"].asStringOrNull() ?: return@mapNotNull null
             CastMember(
                 id = id,
                 name = name,
-                character = p["known_for_department"]?.jsonPrimitive?.content ?: "",
-                profilePath = p["profile_path"]?.jsonPrimitive?.content?.takeIf { it != "null" }
+                character = p["known_for_department"].asStringOrNull().orEmpty(),
+                profilePath = p["profile_path"].asStringOrNull()
             )
         }.orEmpty()
         return PagedResult(
-            page = obj["page"]?.jsonPrimitive?.intOrNull ?: page,
-            totalPages = obj["total_pages"]?.jsonPrimitive?.intOrNull ?: 1,
-            totalResults = obj["total_results"]?.jsonPrimitive?.intOrNull ?: people.size,
+            page = obj["page"].asIntOrNull() ?: page,
+            totalPages = obj["total_pages"].asIntOrNull() ?: 1,
+            totalResults = obj["total_results"].asIntOrNull() ?: people.size,
             results = people
         )
     }
@@ -436,56 +424,56 @@ class TmdbApi(
         val simDeferred = async { getJson("$type/$id/similar") }
 
         val main = mainDeferred.await() ?: return@coroutineScope null
-        var overview = main["overview"]?.jsonPrimitive?.content.orEmpty().trim()
+        var overview = main["overview"].asStringOrNull().orEmpty().trim()
         if (overview.isBlank() && settings.tmdbLanguage != "en") {
             overview = getJson("$type/$id", overrideLang = "en")
-                ?.get("overview")?.jsonPrimitive?.content.orEmpty().trim()
+                ?.get("overview").asStringOrNull().orEmpty().trim()
         }
 
         val item = parseMediaObject(main, mediaType, settings)?.copy(overview = overview) ?: return@coroutineScope null
 
-        val keywordsObj = main["keywords"]?.jsonObject
-        val kwArray = keywordsObj?.get("results")?.jsonArray ?: keywordsObj?.get("keywords")?.jsonArray
-        val keywordNames = kwArray?.mapNotNull { it.jsonObject["name"]?.jsonPrimitive?.content }.orEmpty()
+        val keywordsObj = main["keywords"].asObjectOrNull()
+        val kwArray = keywordsObj?.get("results").asArrayOrNull() ?: keywordsObj?.get("keywords").asArrayOrNull()
+        val keywordNames = kwArray?.mapNotNull { it.asObjectOrNull()?.get("name").asStringOrNull() }.orEmpty()
 
         val adultByKw = keywordNames.any { ADULT_KEYWORDS_REGEX.containsMatchIn(it) }
         val isAdultBlocked = (item.adult || adultByKw) && !settings.showAdultContent
         val isLgbtBlocked = settings.blockLgbtContent && keywordNames.any { it.lowercase() in LGBT_KEYWORDS }
 
-        val genres = main["genres"]?.jsonArray?.mapNotNull { el ->
-            val g = el.jsonObject
-            val gid = g["id"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
-            val gname = g["name"]?.jsonPrimitive?.content ?: return@mapNotNull null
+        val genres = main["genres"].asArrayOrNull()?.mapNotNull { el ->
+            val g = el.asObjectOrNull() ?: return@mapNotNull null
+            val gid = g["id"].asIntOrNull() ?: return@mapNotNull null
+            val gname = g["name"].asStringOrNull() ?: return@mapNotNull null
             GenreItem(gid, gname)
         }.orEmpty()
 
-        val countries = main["production_countries"]?.jsonArray?.mapNotNull {
-            it.jsonObject["name"]?.jsonPrimitive?.content
+        val countries = main["production_countries"].asArrayOrNull()?.mapNotNull {
+            it.asObjectOrNull()?.get("name").asStringOrNull()
         }.orEmpty()
 
-        val companies = main["production_companies"]?.jsonArray?.mapNotNull { el ->
-            val c = el.jsonObject
+        val companies = main["production_companies"].asArrayOrNull()?.mapNotNull { el ->
+            val c = el.asObjectOrNull() ?: return@mapNotNull null
             CompanyInfo(
-                id = c["id"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null,
-                name = c["name"]?.jsonPrimitive?.content ?: return@mapNotNull null,
-                logoPath = c["logo_path"]?.jsonPrimitive?.content?.takeIf { it != "null" },
-                originCountry = c["origin_country"]?.jsonPrimitive?.content?.takeIf { it != "null" }
+                id = c["id"].asIntOrNull() ?: return@mapNotNull null,
+                name = c["name"].asStringOrNull() ?: return@mapNotNull null,
+                logoPath = c["logo_path"].asStringOrNull(),
+                originCountry = c["origin_country"].asStringOrNull()
             )
         }.orEmpty()
 
         val pgRating = parsePgRating(main, mediaType)
 
-        val seasons = main["seasons"]?.jsonArray?.mapNotNull { el ->
-            val s = el.jsonObject
-            val sNum = s["season_number"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
+        val seasons = main["seasons"].asArrayOrNull()?.mapNotNull { el ->
+            val s = el.asObjectOrNull() ?: return@mapNotNull null
+            val sNum = s["season_number"].asIntOrNull() ?: return@mapNotNull null
             if (sNum <= 0) return@mapNotNull null
             SeasonSummary(
-                id = s["id"]?.jsonPrimitive?.intOrNull ?: sNum,
+                id = s["id"].asIntOrNull() ?: sNum,
                 seasonNumber = sNum,
-                name = s["name"]?.jsonPrimitive?.content ?: "Сезон $sNum",
-                episodeCount = s["episode_count"]?.jsonPrimitive?.intOrNull ?: 0,
-                airDate = s["air_date"]?.jsonPrimitive?.content?.takeIf { it != "null" }.orEmpty(),
-                posterPath = s["poster_path"]?.jsonPrimitive?.content?.takeIf { it != "null" }
+                name = s["name"].asStringOrNull() ?: "Сезон $sNum",
+                episodeCount = s["episode_count"].asIntOrNull() ?: 0,
+                airDate = s["air_date"].asStringOrNull().orEmpty(),
+                posterPath = s["poster_path"].asStringOrNull()
             )
         }.orEmpty()
 
@@ -494,32 +482,30 @@ class TmdbApi(
             async { loadSeasonEpisodes(id, firstSeasonNumber) }
         } else null
 
-        val collectionId = main["belongs_to_collection"]?.let {
-            if (it is JsonObject) it["id"]?.jsonPrimitive?.intOrNull else null
-        }
+        val collectionId = main["belongs_to_collection"].asObjectOrNull()?.get("id").asIntOrNull()
         val collectionDeferred = collectionId?.let { cid ->
             async { getJson("collection/$cid") }
         }
 
         val credits = creditsDeferred.await()
-        val directors = credits?.get("crew")?.jsonArray?.mapNotNull { el ->
-            val c = el.jsonObject
-            if (c["job"]?.jsonPrimitive?.content != "Director") return@mapNotNull null
+        val directors = credits?.get("crew").asArrayOrNull()?.mapNotNull { el ->
+            val c = el.asObjectOrNull() ?: return@mapNotNull null
+            if (c["job"].asStringOrNull() != "Director") return@mapNotNull null
             CastMember(
-                id = c["id"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null,
-                name = c["name"]?.jsonPrimitive?.content ?: return@mapNotNull null,
+                id = c["id"].asIntOrNull() ?: return@mapNotNull null,
+                name = c["name"].asStringOrNull() ?: return@mapNotNull null,
                 job = "Режиссёр",
-                profilePath = c["profile_path"]?.jsonPrimitive?.content?.takeIf { it != "null" }
+                profilePath = c["profile_path"].asStringOrNull()
             )
         }.orEmpty()
 
-        val cast = credits?.get("cast")?.jsonArray?.take(30)?.mapNotNull { el ->
-            val c = el.jsonObject
+        val cast = credits?.get("cast").asArrayOrNull()?.take(30)?.mapNotNull { el ->
+            val c = el.asObjectOrNull() ?: return@mapNotNull null
             CastMember(
-                id = c["id"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null,
-                name = c["name"]?.jsonPrimitive?.content ?: return@mapNotNull null,
-                character = c["character"]?.jsonPrimitive?.content?.takeIf { it != "null" }.orEmpty(),
-                profilePath = c["profile_path"]?.jsonPrimitive?.content?.takeIf { it != "null" }
+                id = c["id"].asIntOrNull() ?: return@mapNotNull null,
+                name = c["name"].asStringOrNull() ?: return@mapNotNull null,
+                character = c["character"].asStringOrNull().orEmpty(),
+                profilePath = c["profile_path"].asStringOrNull()
             )
         }.orEmpty()
 
@@ -529,8 +515,8 @@ class TmdbApi(
         }
 
         val collectionObj = collectionDeferred?.await()
-        val collectionTitle = collectionObj?.get("name")?.jsonPrimitive?.content.orEmpty()
-        val collectionItems = collectionObj?.get("parts")?.jsonArray
+        val collectionTitle = collectionObj?.get("name").asStringOrNull().orEmpty()
+        val collectionItems = collectionObj?.get("parts").asArrayOrNull()
             ?.let { parseJsonArray(it, MediaType.MOVIE, settings) }
             ?.sortedBy { it.releaseDate }
             .orEmpty()
@@ -539,23 +525,23 @@ class TmdbApi(
         val similar = simDeferred.await()?.let { parseResults(it, mediaType, settings) }.orEmpty()
         val episodes = episodesDeferred?.await().orEmpty()
 
-        val runtime = main["runtime"]?.jsonPrimitive?.intOrNull
-            ?: main["episode_run_time"]?.jsonArray?.firstOrNull()?.jsonPrimitive?.intOrNull
+        val runtime = main["runtime"].asIntOrNull()
+            ?: main["episode_run_time"].asArrayOrNull()?.firstOrNull().asIntOrNull()
             ?: 0
 
         MediaDetail(
-            item = item.copy(imdbId = main["external_ids"]?.jsonObject?.get("imdb_id")?.jsonPrimitive?.content?.takeIf { it != "null" }),
-            tagline = main["tagline"]?.jsonPrimitive?.content?.takeIf { it != "null" }.orEmpty(),
+            item = item.copy(imdbId = main["external_ids"].asObjectOrNull()?.get("imdb_id").asStringOrNull()),
+            tagline = main["tagline"].asStringOrNull().orEmpty(),
             runtime = runtime,
-            status = main["status"]?.jsonPrimitive?.content?.takeIf { it != "null" }.orEmpty(),
+            status = main["status"].asStringOrNull().orEmpty(),
             genres = genres,
             productionCountries = countries,
             productionCompanies = companies,
             pgRating = pgRating,
-            budget = main["budget"]?.jsonPrimitive?.longOrNull ?: 0L,
-            revenue = main["revenue"]?.jsonPrimitive?.longOrNull ?: 0L,
-            numberOfSeasons = main["number_of_seasons"]?.jsonPrimitive?.intOrNull ?: seasons.size,
-            numberOfEpisodes = main["number_of_episodes"]?.jsonPrimitive?.intOrNull ?: 0,
+            budget = main["budget"].asLongOrNull() ?: 0L,
+            revenue = main["revenue"].asLongOrNull() ?: 0L,
+            numberOfSeasons = main["number_of_seasons"].asIntOrNull() ?: seasons.size,
+            numberOfEpisodes = main["number_of_episodes"].asIntOrNull() ?: 0,
             seasons = seasons,
             episodes = episodes,
             directors = directors,
@@ -573,20 +559,20 @@ class TmdbApi(
     suspend fun loadSeasonEpisodes(tvId: Int, seasonNumber: Int): List<EpisodeInfo> {
         val obj = getJson("tv/$tvId/season/$seasonNumber") ?: return emptyList()
         val today = todayString()
-        return obj["episodes"]?.jsonArray?.mapNotNull { el ->
-            val e = el.jsonObject
-            val epNum = e["episode_number"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
-            val airDate = e["air_date"]?.jsonPrimitive?.content?.takeIf { it != "null" }.orEmpty()
+        return obj["episodes"].asArrayOrNull()?.mapNotNull { el ->
+            val e = el.asObjectOrNull() ?: return@mapNotNull null
+            val epNum = e["episode_number"].asIntOrNull() ?: return@mapNotNull null
+            val airDate = e["air_date"].asStringOrNull().orEmpty()
             EpisodeInfo(
-                id = e["id"]?.jsonPrimitive?.intOrNull ?: epNum,
-                seasonNumber = e["season_number"]?.jsonPrimitive?.intOrNull ?: seasonNumber,
+                id = e["id"].asIntOrNull() ?: epNum,
+                seasonNumber = e["season_number"].asIntOrNull() ?: seasonNumber,
                 episodeNumber = epNum,
-                name = e["name"]?.jsonPrimitive?.content?.takeIf { it != "null" } ?: "Серия $epNum",
-                overview = e["overview"]?.jsonPrimitive?.content?.takeIf { it != "null" }.orEmpty(),
+                name = e["name"].asStringOrNull() ?: "Серия $epNum",
+                overview = e["overview"].asStringOrNull().orEmpty(),
                 airDate = airDate,
-                stillPath = e["still_path"]?.jsonPrimitive?.content?.takeIf { it != "null" },
-                runtime = e["runtime"]?.jsonPrimitive?.intOrNull ?: 0,
-                voteAverage = e["vote_average"]?.jsonPrimitive?.doubleOrNull ?: 0.0,
+                stillPath = e["still_path"].asStringOrNull(),
+                runtime = e["runtime"].asIntOrNull() ?: 0,
+                voteAverage = e["vote_average"].asDoubleOrNull() ?: 0.0,
                 isUpcoming = airDate.isNotBlank() && airDate > today
             )
         }.orEmpty()
@@ -599,19 +585,19 @@ class TmdbApi(
         val tvCreditsDeferred = async { getJson("person/$personId/tv_credits") }
 
         val p = personDeferred.await() ?: return@coroutineScope null
-        var bio = p["biography"]?.jsonPrimitive?.content?.takeIf { it != "null" }.orEmpty()
+        var bio = p["biography"].asStringOrNull().orEmpty()
         if (bio.isBlank() && settings.tmdbLanguage != "en") {
             bio = getJson("person/$personId", overrideLang = "en")
-                ?.get("biography")?.jsonPrimitive?.content?.takeIf { it != "null" }.orEmpty()
+                ?.get("biography").asStringOrNull().orEmpty()
         }
 
-        val movies = movieCreditsDeferred.await()?.get("cast")?.jsonArray
+        val movies = movieCreditsDeferred.await()?.get("cast").asArrayOrNull()
             ?.let { parseJsonArray(it, MediaType.MOVIE, settings) }
             ?.distinctBy { it.id }
             ?.sortedByDescending { it.releaseDate }
             .orEmpty()
 
-        val tvs = tvCreditsDeferred.await()?.get("cast")?.jsonArray
+        val tvs = tvCreditsDeferred.await()?.get("cast").asArrayOrNull()
             ?.let { parseJsonArray(it, MediaType.TV, settings) }
             ?.distinctBy { it.id }
             ?.sortedByDescending { it.releaseDate }
@@ -619,13 +605,13 @@ class TmdbApi(
 
         PersonDetail(
             id = personId,
-            name = p["name"]?.jsonPrimitive?.content ?: "",
+            name = p["name"].asStringOrNull().orEmpty(),
             biography = bio,
-            birthday = p["birthday"]?.jsonPrimitive?.content?.takeIf { it != "null" }.orEmpty(),
-            deathday = p["deathday"]?.jsonPrimitive?.content?.takeIf { it != "null" }.orEmpty(),
-            placeOfBirth = p["place_of_birth"]?.jsonPrimitive?.content?.takeIf { it != "null" }.orEmpty(),
-            knownForDepartment = p["known_for_department"]?.jsonPrimitive?.content?.takeIf { it != "null" }.orEmpty(),
-            profilePath = p["profile_path"]?.jsonPrimitive?.content?.takeIf { it != "null" },
+            birthday = p["birthday"].asStringOrNull().orEmpty(),
+            deathday = p["deathday"].asStringOrNull().orEmpty(),
+            placeOfBirth = p["place_of_birth"].asStringOrNull().orEmpty(),
+            knownForDepartment = p["known_for_department"].asStringOrNull().orEmpty(),
+            profilePath = p["profile_path"].asStringOrNull(),
             movieCredits = movies,
             tvCredits = tvs
         )
@@ -634,46 +620,46 @@ class TmdbApi(
     suspend fun findByImdbId(imdbId: String, preferType: MediaType = MediaType.MOVIE): MediaItem? {
         val settings = settingsRepository.currentSettings()
         val obj = getJson("find/$imdbId?external_source=imdb_id") ?: return null
-        val movie = obj["movie_results"]?.jsonArray?.firstOrNull()?.jsonObject?.let {
+        val movie = obj["movie_results"].asArrayOrNull()?.firstOrNull()?.asObjectOrNull()?.let {
             parseMediaObject(it, MediaType.MOVIE, settings)
         }
-        val tv = obj["tv_results"]?.jsonArray?.firstOrNull()?.jsonObject?.let {
+        val tv = obj["tv_results"].asArrayOrNull()?.firstOrNull()?.asObjectOrNull()?.let {
             parseMediaObject(it, MediaType.TV, settings)
         }
         return if (preferType == MediaType.TV) (tv ?: movie) else (movie ?: tv)
     }
 
     private fun parseVideos(obj: JsonObject?): List<VideoTrailer> {
-        return obj?.get("results")?.jsonArray?.mapNotNull { el ->
-            val v = el.jsonObject
-            val site = v["site"]?.jsonPrimitive?.content ?: return@mapNotNull null
+        return obj?.get("results").asArrayOrNull()?.mapNotNull { el ->
+            val v = el.asObjectOrNull() ?: return@mapNotNull null
+            val site = v["site"].asStringOrNull() ?: return@mapNotNull null
             if (!site.equals("YouTube", ignoreCase = true)) return@mapNotNull null
             VideoTrailer(
-                id = v["id"]?.jsonPrimitive?.content ?: "",
-                key = v["key"]?.jsonPrimitive?.content ?: return@mapNotNull null,
-                name = v["name"]?.jsonPrimitive?.content ?: "Трейлер",
+                id = v["id"].asStringOrNull().orEmpty(),
+                key = v["key"].asStringOrNull() ?: return@mapNotNull null,
+                name = v["name"].asStringOrNull() ?: "Трейлер",
                 site = site,
-                type = v["type"]?.jsonPrimitive?.content ?: "Trailer",
-                official = v["official"]?.jsonPrimitive?.booleanOrNull ?: false
+                type = v["type"].asStringOrNull() ?: "Trailer",
+                official = v["official"].asBooleanOrNull() ?: false
             )
         }.orEmpty()
     }
 
     private fun parsePgRating(obj: JsonObject, mediaType: MediaType): String {
         if (mediaType == MediaType.TV) {
-            val results = obj["content_ratings"]?.jsonObject?.get("results")?.jsonArray ?: return ""
+            val results = obj["content_ratings"].asObjectOrNull()?.get("results").asArrayOrNull() ?: return ""
             val preferred = results.firstOrNull {
-                it.jsonObject["iso_3166_1"]?.jsonPrimitive?.content in listOf("RU", "UA", "US")
+                it.asObjectOrNull()?.get("iso_3166_1").asStringOrNull() in listOf("RU", "UA", "US")
             } ?: results.firstOrNull()
-            return preferred?.jsonObject?.get("rating")?.jsonPrimitive?.content.orEmpty()
+            return preferred.asObjectOrNull()?.get("rating").asStringOrNull().orEmpty()
         } else {
-            val results = obj["release_dates"]?.jsonObject?.get("results")?.jsonArray ?: return ""
+            val results = obj["release_dates"].asObjectOrNull()?.get("results").asArrayOrNull() ?: return ""
             val preferred = results.firstOrNull {
-                it.jsonObject["iso_3166_1"]?.jsonPrimitive?.content in listOf("RU", "UA", "US")
+                it.asObjectOrNull()?.get("iso_3166_1").asStringOrNull() in listOf("RU", "UA", "US")
             } ?: results.firstOrNull()
-            return preferred?.jsonObject?.get("release_dates")?.jsonArray
-                ?.firstOrNull { !it.jsonObject["certification"]?.jsonPrimitive?.content.isNullOrBlank() }
-                ?.jsonObject?.get("certification")?.jsonPrimitive?.content.orEmpty()
+            return preferred.asObjectOrNull()?.get("release_dates").asArrayOrNull()
+                ?.firstOrNull { !it.asObjectOrNull()?.get("certification").asStringOrNull().isNullOrBlank() }
+                ?.asObjectOrNull()?.get("certification").asStringOrNull().orEmpty()
         }
     }
 
@@ -682,74 +668,21 @@ class TmdbApi(
         defaultType: MediaType,
         settings: AppSettings,
         isWide: Boolean = false
-    ): List<MediaItem> {
-        val arr = obj["results"]?.jsonArray ?: return emptyList()
-        return parseJsonArray(arr, defaultType, settings, isWide)
-    }
+    ): List<MediaItem> = parseResultsStatic(obj, defaultType, settings, isWide)
 
     fun parseJsonArray(
         arr: JsonArray,
         defaultType: MediaType,
         settings: AppSettings,
         isWide: Boolean = false
-    ): List<MediaItem> {
-        val today = todayString()
-        return arr.mapNotNull { el ->
-            val item = parseMediaObject(el.jsonObject, defaultType, settings, isWide) ?: return@mapNotNull null
-            if (!settings.showAdultContent && item.adult) return@mapNotNull null
-            if (settings.onlyReleased && item.releaseDate.isNotBlank() && item.releaseDate > today) return@mapNotNull null
-            val titleLower = item.title.lowercase()
-            if (TITLE_FILTER_WORDS.any { it in titleLower }) return@mapNotNull null
-            item
-        }
-    }
+    ): List<MediaItem> = parseJsonArrayStatic(arr, defaultType, settings, isWide)
 
     fun parseMediaObject(
         obj: JsonObject,
         defaultType: MediaType,
         settings: AppSettings,
         isWide: Boolean = false
-    ): MediaItem? {
-        val id = obj["id"]?.jsonPrimitive?.intOrNull ?: return null
-        val mediaTypeStr = obj["media_type"]?.jsonPrimitive?.content
-        val hasName = obj.containsKey("name") || obj.containsKey("first_air_date")
-        val type = when {
-            mediaTypeStr == "tv" -> MediaType.TV
-            mediaTypeStr == "movie" -> MediaType.MOVIE
-            hasName -> MediaType.TV
-            else -> defaultType
-        }
-        val title = (obj["title"] ?: obj["name"])?.jsonPrimitive?.content?.takeIf { it != "null" } ?: return null
-        val originalTitle = (obj["original_title"] ?: obj["original_name"])?.jsonPrimitive?.content?.takeIf { it != "null" }.orEmpty()
-        val releaseDate = (obj["release_date"] ?: obj["first_air_date"])?.jsonPrimitive?.content?.takeIf { it != "null" }.orEmpty()
-
-        val genreIds = obj["genre_ids"]?.jsonArray?.mapNotNull { it.jsonPrimitive.intOrNull }
-            ?: obj["genres"]?.jsonArray?.mapNotNull { it.jsonObject["id"]?.jsonPrimitive?.intOrNull }
-            ?: emptyList()
-
-        return MediaItem(
-            id = id,
-            title = title,
-            originalTitle = originalTitle,
-            overview = obj["overview"]?.jsonPrimitive?.content?.takeIf { it != "null" }.orEmpty(),
-            posterPath = obj["poster_path"]?.jsonPrimitive?.content?.takeIf { it != "null" },
-            backdropPath = obj["backdrop_path"]?.jsonPrimitive?.content?.takeIf { it != "null" },
-            releaseDate = releaseDate,
-            voteAverage = obj["vote_average"]?.jsonPrimitive?.doubleOrNull ?: 0.0,
-            voteCount = obj["vote_count"]?.jsonPrimitive?.intOrNull ?: 0,
-            mediaType = type,
-            genreIds = genreIds,
-            originalLanguage = obj["original_language"]?.jsonPrimitive?.content?.takeIf { it != "null" }.orEmpty(),
-            popularity = obj["popularity"]?.jsonPrimitive?.doubleOrNull ?: 0.0,
-            adult = obj["adult"]?.jsonPrimitive?.booleanOrNull ?: false,
-            source = obj["source"]?.jsonPrimitive?.content?.takeIf { it != "null" } ?: "tmdb",
-            imdbId = obj["imdb_id"]?.jsonPrimitive?.content?.takeIf { it != "null" },
-            imdbRating = obj["imdb_rating"]?.jsonPrimitive?.content?.takeIf { it != "null" },
-            kpRating = obj["kp_rating"]?.jsonPrimitive?.content?.takeIf { it != "null" },
-            releaseQuality = obj["release_quality"]?.jsonPrimitive?.content?.takeIf { it != "null" },
-            isWide = isWide
-        )
-    }
+    ): MediaItem? = parseMediaObjectStatic(obj, defaultType, settings, isWide)
 
     private data class RowSpec(
         val id: String,

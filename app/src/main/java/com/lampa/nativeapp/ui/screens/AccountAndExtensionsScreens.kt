@@ -12,12 +12,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
@@ -63,12 +67,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -77,6 +85,7 @@ import com.lampa.nativeapp.data.model.CubAccount
 import com.lampa.nativeapp.data.model.CubExtension
 import com.lampa.nativeapp.data.model.CubProfile
 import com.lampa.nativeapp.data.model.DeviceCodeSession
+import com.lampa.nativeapp.ui.components.EmptyOrErrorState
 import com.lampa.nativeapp.ui.components.LoadingCenter
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -159,13 +168,15 @@ fun AccountScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     val account by container.settingsRepository.accountFlow.collectAsState(initial = CubAccount())
     val scope = rememberCoroutineScope()
 
-    var email by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var sixDigitCode by remember { mutableStateOf("") }
+    var email by rememberSaveable { mutableStateOf("") }
+    var password by rememberSaveable { mutableStateOf("") }
+    var sixDigitCode by rememberSaveable { mutableStateOf("") }
     var statusText by remember { mutableStateOf<String?>(null) }
+    var authBusy by remember { mutableStateOf(false) }
     var profiles by remember { mutableStateOf<List<CubProfile>>(emptyList()) }
     var deviceSession by remember { mutableStateOf<DeviceCodeSession?>(null) }
 
@@ -187,7 +198,30 @@ fun AccountScreen(
                 deviceSession = null
                 statusText = "Вход выполнен: ${approved.email}"
                 container.repository.syncBookmarksWithCub()
-                break
+                return@LaunchedEffect
+            }
+        }
+        if (deviceSession != null) {
+            deviceSession = null
+            statusText = "Время действия кода истекло, запросите новый"
+        }
+    }
+
+    fun signInEmail() {
+        if (authBusy) return
+        focusManager.clearFocus()
+        scope.launch {
+            authBusy = true
+            try {
+                val (acc, err) = container.cubApi.signInWithEmailPassword(email, password)
+                if (acc != null) {
+                    statusText = "Вход выполнен: ${acc.email}"
+                    container.repository.syncBookmarksWithCub()
+                } else {
+                    statusText = err ?: "Ошибка входа"
+                }
+            } finally {
+                authBusy = false
             }
         }
     }
@@ -210,7 +244,25 @@ fun AccountScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .navigationBarsPadding()
+                .imePadding()
         ) {
+            statusText?.let { msg ->
+                item("status") {
+                    Card(
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+                    ) {
+                        Text(
+                            msg,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+            }
+
             if (account.isLoggedIn) {
                 item {
                     Card(
@@ -227,22 +279,38 @@ fun AccountScreen(
                             Text("Активный профиль: ${account.profile.name}", style = MaterialTheme.typography.bodyMedium)
                             Spacer(Modifier.height(6.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Button(onClick = {
-                                    scope.launch {
-                                        container.repository.syncBookmarksWithCub()
-                                        statusText = "Закладки синхронизированы"
+                                Button(
+                                    enabled = !authBusy,
+                                    onClick = {
+                                        scope.launch {
+                                            authBusy = true
+                                            try {
+                                                container.repository.syncBookmarksWithCub()
+                                                statusText = "Закладки синхронизированы"
+                                            } finally {
+                                                authBusy = false
+                                            }
+                                        }
                                     }
-                                }) {
+                                ) {
                                     Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text("Синхронизировать")
                                 }
-                                OutlinedButton(onClick = {
-                                    scope.launch {
-                                        container.cubApi.logout()
-                                        statusText = "Вышли из аккаунта"
+                                OutlinedButton(
+                                    enabled = !authBusy,
+                                    onClick = {
+                                        scope.launch {
+                                            authBusy = true
+                                            try {
+                                                container.cubApi.logout()
+                                                statusText = "Вышли из аккаунта"
+                                            } finally {
+                                                authBusy = false
+                                            }
+                                        }
                                     }
-                                }) {
+                                ) {
                                     Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text("Выйти")
@@ -297,6 +365,11 @@ fun AccountScreen(
                                 onValueChange = { email = it },
                                 label = { Text("Email") },
                                 singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Email,
+                                    autoCorrectEnabled = false,
+                                    imeAction = ImeAction.Next
+                                ),
                                 modifier = Modifier.fillMaxWidth()
                             )
                             OutlinedTextField(
@@ -305,23 +378,20 @@ fun AccountScreen(
                                 label = { Text("Пароль") },
                                 singleLine = true,
                                 visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Password,
+                                    autoCorrectEnabled = false,
+                                    imeAction = ImeAction.Done
+                                ),
+                                keyboardActions = KeyboardActions(onDone = { signInEmail() }),
                                 modifier = Modifier.fillMaxWidth()
                             )
                             Button(
-                                onClick = {
-                                    scope.launch {
-                                        val (acc, err) = container.cubApi.signInWithEmailPassword(email, password)
-                                        if (acc != null) {
-                                            statusText = "Вход выполнен: ${acc.email}"
-                                            container.repository.syncBookmarksWithCub()
-                                        } else {
-                                            statusText = err ?: "Ошибка входа"
-                                        }
-                                    }
-                                },
+                                enabled = !authBusy && email.isNotBlank() && password.isNotBlank(),
+                                onClick = { signInEmail() },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("Войти")
+                                Text(if (authBusy) "Входим..." else "Войти")
                             }
                         }
                     }
@@ -342,10 +412,16 @@ fun AccountScreen(
                             val session = deviceSession
                             if (session == null) {
                                 OutlinedButton(
+                                    enabled = !authBusy,
                                     onClick = {
                                         scope.launch {
-                                            deviceSession = container.cubApi.requestDeviceCode()
-                                            if (deviceSession == null) statusText = "Не удалось получить код"
+                                            authBusy = true
+                                            try {
+                                                deviceSession = container.cubApi.requestDeviceCode()
+                                                if (deviceSession == null) statusText = "Не удалось получить код"
+                                            } finally {
+                                                authBusy = false
+                                            }
                                         }
                                     },
                                     modifier = Modifier.fillMaxWidth()
@@ -363,6 +439,7 @@ fun AccountScreen(
                                     onClick = {
                                         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(session.verificationUrl))
                                         runCatching { context.startActivity(intent) }
+                                            .onFailure { statusText = "Не найден браузер для открытия ссылки" }
                                     },
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
@@ -375,20 +452,33 @@ fun AccountScreen(
                             Spacer(Modifier.height(4.dp))
                             OutlinedTextField(
                                 value = sixDigitCode,
-                                onValueChange = { if (it.length <= 6) sixDigitCode = it },
+                                onValueChange = { input ->
+                                    sixDigitCode = input.filter { it.isDigit() }.take(6)
+                                },
                                 label = { Text("Или введите 6-значный код с cub.best/add") },
                                 singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Number,
+                                    imeAction = ImeAction.Done
+                                ),
                                 modifier = Modifier.fillMaxWidth()
                             )
                             OutlinedButton(
+                                enabled = !authBusy && sixDigitCode.length == 6,
                                 onClick = {
+                                    focusManager.clearFocus()
                                     scope.launch {
-                                        val acc = container.cubApi.signInWithCode(sixDigitCode)
-                                        if (acc != null) {
-                                            statusText = "Устройство привязано: ${acc.email}"
-                                            container.repository.syncBookmarksWithCub()
-                                        } else {
-                                            statusText = "Неверный или устаревший код"
+                                        authBusy = true
+                                        try {
+                                            val acc = container.cubApi.signInWithCode(sixDigitCode)
+                                            if (acc != null) {
+                                                statusText = "Устройство привязано: ${acc.email}"
+                                                container.repository.syncBookmarksWithCub()
+                                            } else {
+                                                statusText = "Неверный или устаревший код"
+                                            }
+                                        } finally {
+                                            authBusy = false
                                         }
                                     }
                                 },
@@ -398,12 +488,6 @@ fun AccountScreen(
                             }
                         }
                     }
-                }
-            }
-
-            statusText?.let { msg ->
-                item {
-                    Text(msg, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
                 }
             }
         }
@@ -421,13 +505,20 @@ fun ExtensionsScreen(
 
     var storeCategories by remember { mutableStateOf<Map<String, List<CubExtension>>>(emptyMap()) }
     var loadingStore by remember { mutableStateOf(true) }
+    var storeError by remember { mutableStateOf<String?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
     var newPluginUrl by remember { mutableStateOf("") }
 
-    LaunchedEffect(Unit) {
-        storeCategories = runCatching { container.cubApi.loadExtensionsStore() }.getOrDefault(emptyMap())
+    suspend fun loadStore() {
+        loadingStore = true
+        storeError = null
+        container.cubApi.loadExtensionsStore()
+            .onSuccess { storeCategories = it }
+            .onFailure { storeError = it.localizedMessage ?: "Ошибка загрузки магазина" }
         loadingStore = false
     }
+
+    LaunchedEffect(Unit) { loadStore() }
 
     LaunchedEffect(installed) {
         container.pluginBridge.syncPlugins(installed.filter { it.enabled }.map { it.url })
@@ -451,11 +542,12 @@ fun ExtensionsScreen(
         }
     ) { padding ->
         LazyColumn(
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 88.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .navigationBarsPadding()
         ) {
             item {
                 Text("Установленные плагины (${installed.size})", style = MaterialTheme.typography.titleLarge)
@@ -502,10 +594,19 @@ fun ExtensionsScreen(
                 Text("Магазин расширений CUB", style = MaterialTheme.typography.titleLarge)
             }
 
-            if (loadingStore) {
-                item { Box(Modifier.height(120.dp)) { LoadingCenter("Загружаем магазин CUB...") } }
-            } else {
-                storeCategories.forEach { (categoryTitle, list) ->
+            when {
+                loadingStore -> item { Box(Modifier.height(120.dp)) { LoadingCenter("Загружаем магазин CUB...") } }
+                storeError != null -> item {
+                    Box(Modifier.height(180.dp)) {
+                        EmptyOrErrorState(
+                            title = "Не удалось загрузить магазин",
+                            subtitle = storeError.orEmpty(),
+                            isError = true,
+                            onRetry = { scope.launch { loadStore() } }
+                        )
+                    }
+                }
+                else -> storeCategories.forEach { (categoryTitle, list) ->
                     item("cat_$categoryTitle") {
                         Text(categoryTitle, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
                     }
@@ -548,7 +649,10 @@ fun ExtensionsScreen(
 
     if (showAddDialog) {
         AlertDialog(
-            onDismissRequest = { showAddDialog = false },
+            onDismissRequest = {
+                showAddDialog = false
+                newPluginUrl = ""
+            },
             title = { Text("Добавить плагин по URL") },
             text = {
                 OutlinedTextField(
@@ -556,6 +660,11 @@ fun ExtensionsScreen(
                     onValueChange = { newPluginUrl = it },
                     label = { Text("https://example.com/plugin.js") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        autoCorrectEnabled = false,
+                        imeAction = ImeAction.Done
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 )
             },
@@ -564,13 +673,16 @@ fun ExtensionsScreen(
                     val u = newPluginUrl.trim()
                     if (u.isNotBlank()) {
                         scope.launch { container.repository.addPlugin(u) }
-                        newPluginUrl = ""
                     }
+                    newPluginUrl = ""
                     showAddDialog = false
                 }) { Text("Добавить") }
             },
             dismissButton = {
-                TextButton(onClick = { showAddDialog = false }) { Text("Отмена") }
+                TextButton(onClick = {
+                    showAddDialog = false
+                    newPluginUrl = ""
+                }) { Text("Отмена") }
             }
         )
     }

@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,6 +26,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
@@ -41,6 +45,7 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -74,7 +79,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
@@ -93,7 +99,9 @@ import com.lampa.nativeapp.ui.components.EmptyOrErrorState
 import com.lampa.nativeapp.ui.components.LoadingCenter
 import com.lampa.nativeapp.ui.components.MediaCarouselRow
 import com.lampa.nativeapp.ui.components.SectionHeader
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -109,17 +117,22 @@ fun DetailScreen(
     onOpenTorrents: (MediaType, Int, String, String, String) -> Unit
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     val settings by container.settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
     val account by container.settingsRepository.accountFlow.collectAsState(initial = com.lampa.nativeapp.data.model.CubAccount())
     val activeBookmarks by container.repository.observeCardBookmarkTypes(id).collectAsState(initial = emptySet())
     val timelines by container.repository.observeTimelinesForCard(id).collectAsState(initial = emptyList())
-    val pluginActions by container.pluginBridge.cardActions.collectAsState()
+    val allPluginActions by container.pluginBridge.cardActionsByKey.collectAsState()
+    val cardKey = "${mediaType.apiValue}_$id"
+    val pluginActions = allPluginActions[cardKey].orEmpty()
     val scope = rememberCoroutineScope()
 
     var detail by remember { mutableStateOf<MediaDetail?>(null) }
     var reactions by remember { mutableStateOf<List<ReactionItem>>(emptyList()) }
     var comments by remember { mutableStateOf<List<CommentItem>>(emptyList()) }
     var episodes by remember { mutableStateOf<List<EpisodeInfo>>(emptyList()) }
+    var loadingEpisodes by remember { mutableStateOf(false) }
+    var seasonJob by remember { mutableStateOf<Job?>(null) }
     var selectedSeason by remember { mutableIntStateOf(1) }
     var loading by remember { mutableStateOf(true) }
     var adultConfirmed by remember { mutableStateOf(false) }
@@ -128,27 +141,34 @@ fun DetailScreen(
     var showReactionSheet by remember { mutableStateOf(false) }
     var showTrailersSheet by remember { mutableStateOf(false) }
     var commentDraft by remember { mutableStateOf("") }
+    var sendingComment by remember { mutableStateOf(false) }
+    var commentError by remember { mutableStateOf<String?>(null) }
     var reactionMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(mediaType, id) {
         loading = true
-        val dDeferred = scope.async { container.tmdbApi.loadMediaDetail(id, mediaType) }
-        val rDeferred = scope.async { container.cubApi.loadReactions(mediaType, id) }
-        val cDeferred = scope.async { container.cubApi.loadComments(mediaType, id) }
+        try {
+            coroutineScope {
+                val dDeferred = async { container.tmdbApi.loadMediaDetail(id, mediaType) }
+                val rDeferred = async { container.cubApi.loadReactions(mediaType, id) }
+                val cDeferred = async { container.cubApi.loadComments(mediaType, id) }
 
-        val loaded = dDeferred.await()
-        detail = loaded
-        reactions = rDeferred.await()
-        comments = cDeferred.await()
-        if (loaded != null) {
-            episodes = loaded.episodes
-            selectedSeason = loaded.seasons.firstOrNull()?.seasonNumber ?: 1
-            container.repository.updateTimetableFromDetail(loaded)
-            container.pluginBridge.dispatchCardOpened(
-                """{"id":${loaded.item.id},"title":"${loaded.item.title.replace("\"", "")}","name":${if (loaded.item.mediaType == MediaType.TV) "\"${loaded.item.title.replace("\"", "")}\"" else "null"}}"""
-            )
+                val loaded = dDeferred.await()
+                detail = loaded
+                reactions = rDeferred.await()
+                comments = cDeferred.await()
+                if (loaded != null) {
+                    episodes = loaded.episodes
+                    selectedSeason = loaded.seasons.firstOrNull()?.seasonNumber ?: 1
+                    container.repository.updateTimetableFromDetail(loaded)
+                    container.pluginBridge.dispatchCardOpened(loaded.item)
+                }
+            }
+        } catch (_: Exception) {
+            detail = null
+        } finally {
+            loading = false
         }
-        loading = false
     }
 
     if (loading) {
@@ -228,6 +248,27 @@ fun DetailScreen(
         timelines.associateBy { "${it.season}_${it.episode}" }
     }
 
+    fun sendComment() {
+        val txt = commentDraft.trim()
+        if (txt.isBlank() || sendingComment) return
+        scope.launch {
+            sendingComment = true
+            commentError = null
+            try {
+                val ok = container.cubApi.addComment(mediaType, id, txt)
+                if (ok) {
+                    commentDraft = ""
+                    focusManager.clearFocus()
+                    comments = container.cubApi.loadComments(mediaType, id)
+                } else {
+                    commentError = "Не удалось отправить комментарий"
+                }
+            } finally {
+                sendingComment = false
+            }
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -246,7 +287,9 @@ fun DetailScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
+                .padding(padding)
+                .navigationBarsPadding()
+                .imePadding(),
             contentPadding = PaddingValues(bottom = 32.dp)
         ) {
             // Backdrop + Poster Header
@@ -431,12 +474,13 @@ fun DetailScreen(
                         }
                     }
 
-                    // Registered JS Plugin Actions
                     if (pluginActions.isNotEmpty()) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             pluginActions.forEach { act ->
                                 AssistChip(
-                                    onClick = {},
+                                    onClick = {
+                                        onOpenTorrents(d.item.mediaType, d.item.id, d.item.title, d.item.originalTitle, d.item.year)
+                                    },
                                     label = { Text(act.title) },
                                     leadingIcon = { Icon(Icons.Rounded.Extension, contentDescription = null, modifier = Modifier.size(16.dp)) }
                                 )
@@ -509,12 +553,28 @@ fun DetailScreen(
                                 selected = selectedSeason == s.seasonNumber,
                                 onClick = {
                                     selectedSeason = s.seasonNumber
-                                    scope.launch {
-                                        episodes = container.tmdbApi.loadSeasonEpisodes(d.item.id, s.seasonNumber)
+                                    seasonJob?.cancel()
+                                    seasonJob = scope.launch {
+                                        loadingEpisodes = true
+                                        try {
+                                            episodes = container.tmdbApi.loadSeasonEpisodes(d.item.id, s.seasonNumber)
+                                        } finally {
+                                            loadingEpisodes = false
+                                        }
                                     }
                                 },
                                 label = { Text("Сезон ${s.seasonNumber}") }
                             )
+                        }
+                    }
+                    if (loadingEpisodes) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(24.dp))
                         }
                     }
                     Spacer(Modifier.height(8.dp))
@@ -686,25 +746,20 @@ fun DetailScreen(
                                 value = commentDraft,
                                 onValueChange = { commentDraft = it },
                                 placeholder = { Text("Оставить комментарий...") },
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                keyboardActions = KeyboardActions(onSend = { sendComment() }),
                                 modifier = Modifier.weight(1f),
                                 maxLines = 3
                             )
                             IconButton(
-                                onClick = {
-                                    val txt = commentDraft.trim()
-                                    if (txt.isNotBlank()) {
-                                        scope.launch {
-                                            val ok = container.cubApi.addComment(mediaType, id, txt)
-                                            if (ok) {
-                                                commentDraft = ""
-                                                comments = container.cubApi.loadComments(mediaType, id)
-                                            }
-                                        }
-                                    }
-                                }
+                                enabled = !sendingComment && commentDraft.isNotBlank(),
+                                onClick = { sendComment() }
                             ) {
                                 Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Отправить")
                             }
+                        }
+                        commentError?.let { err ->
+                            Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                         }
                         Spacer(Modifier.height(10.dp))
                     }
@@ -744,7 +799,11 @@ fun DetailScreen(
 
     if (showBookmarksSheet) {
         ModalBottomSheet(onDismissRequest = { showBookmarksSheet = false }) {
-            Column(modifier = Modifier.padding(bottom = 24.dp)) {
+            Column(
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .padding(bottom = 16.dp)
+            ) {
                 Text(
                     "Закладки и статус",
                     style = MaterialTheme.typography.titleLarge,
@@ -773,7 +832,11 @@ fun DetailScreen(
     if (showReactionSheet) {
         val types = listOf("fire", "nice", "think", "bore", "shit")
         ModalBottomSheet(onDismissRequest = { showReactionSheet = false }) {
-            Column(modifier = Modifier.padding(bottom = 24.dp)) {
+            Column(
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .padding(bottom = 16.dp)
+            ) {
                 Text(
                     "Оценить реакцией",
                     style = MaterialTheme.typography.titleLarge,
@@ -803,7 +866,11 @@ fun DetailScreen(
 
     if (showTrailersSheet) {
         ModalBottomSheet(onDismissRequest = { showTrailersSheet = false }) {
-            Column(modifier = Modifier.padding(bottom = 24.dp)) {
+            Column(
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .padding(bottom = 16.dp)
+            ) {
                 Text(
                     "Трейлеры",
                     style = MaterialTheme.typography.titleLarge,
@@ -840,7 +907,7 @@ fun PersonDetailScreen(
 
     LaunchedEffect(personId) {
         loading = true
-        person = container.tmdbApi.loadPersonDetail(personId)
+        person = runCatching { container.tmdbApi.loadPersonDetail(personId) }.getOrNull()
         loading = false
     }
 

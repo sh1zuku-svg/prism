@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -389,7 +391,8 @@ fun SubscribesScreen(
 @Composable
 fun NoticesScreen(
     container: AppContainer,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenDetail: (MediaType, Int) -> Unit
 ) {
     var notices by remember { mutableStateOf<List<CubNotice>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
@@ -425,6 +428,9 @@ fun NoticesScreen(
             ) {
                 items(notices, key = { it.id }) { n ->
                     Card(
+                        onClick = {
+                            n.card?.let { onOpenDetail(it.mediaType, it.id) }
+                        },
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
                     ) {
@@ -601,7 +607,12 @@ fun MyTorrentsScreen(
 
     activeFilesTorrent?.let { torr ->
         ModalBottomSheet(onDismissRequest = { activeFilesTorrent = null }) {
-            Column(modifier = Modifier.padding(bottom = 24.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(bottom = 16.dp)
+            ) {
                 Text(
                     torr.title,
                     style = MaterialTheme.typography.titleMedium,
@@ -614,31 +625,40 @@ fun MyTorrentsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
-                    torr.files.forEach { file ->
-                        ListItem(
-                            headlineContent = { Text(file.displayTitle, maxLines = 2) },
-                            supportingContent = { Text(TorrentTitleParser.formatBytes(file.lengthBytes)) },
-                            leadingContent = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
-                            trailingContent = {
-                                if (file.viewed) Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            },
-                            modifier = Modifier.clickable {
-                                val hash = torr.hash
-                                activeFilesTorrent = null
-                                scope.launch {
-                                    val url = container.torrServer.buildStreamUrl(hash, file)
-                                    if (settings.useExternalPlayer) {
-                                        val intent = Intent(Intent.ACTION_VIEW).apply {
-                                            setDataAndType(Uri.parse(url), "video/*")
-                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 460.dp)
+                    ) {
+                        items(torr.files, key = { it.id }) { file ->
+                            ListItem(
+                                headlineContent = { Text(file.displayTitle, maxLines = 2) },
+                                supportingContent = { Text(TorrentTitleParser.formatBytes(file.lengthBytes)) },
+                                leadingContent = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
+                                trailingContent = {
+                                    if (file.viewed) Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                },
+                                modifier = Modifier.clickable {
+                                    val hash = torr.hash
+                                    activeFilesTorrent = null
+                                    scope.launch {
+                                        val url = container.torrServer.buildStreamUrl(hash, file)
+                                        if (settings.useExternalPlayer) {
+                                            val intent = Intent(Intent.ACTION_VIEW).apply {
+                                                setDataAndType(Uri.parse(url), "video/*")
+                                                if (settings.externalPlayerPackage.isNotBlank()) {
+                                                    setPackage(settings.externalPlayerPackage)
+                                                }
+                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            }
+                                            runCatching { context.startActivity(intent) }
+                                        } else {
+                                            onPlayStream(url, file.displayTitle, 0, MediaType.MOVIE, file.season ?: 0, file.episode ?: 0)
                                         }
-                                        runCatching { context.startActivity(intent) }
-                                    } else {
-                                        onPlayStream(url, file.displayTitle, 0, MediaType.MOVIE, file.season ?: 0, file.episode ?: 0)
                                     }
                                 }
-                            }
-                        )
+                            )
+                        }
                     }
                 }
             }

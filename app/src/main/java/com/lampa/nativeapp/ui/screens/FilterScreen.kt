@@ -15,7 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Tune
@@ -32,6 +33,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -65,15 +67,33 @@ fun FilterScreen(
     var page by remember { mutableIntStateOf(1) }
     var totalPages by remember { mutableIntStateOf(1) }
     var loading by remember { mutableStateOf(false) }
+    val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
 
     suspend fun executeSearch(targetPage: Int) {
+        if (loading) return
         loading = true
-        val res = container.tmdbApi.discover(filter, targetPage)
-        results = if (targetPage == 1) res.results else (results + res.results).distinctBy { it.uniqueKey }
-        page = res.page
-        totalPages = res.totalPages
-        loading = false
+        try {
+            val res = container.tmdbApi.discover(filter, targetPage)
+            results = if (targetPage == 1) res.results else (results + res.results).distinctBy { it.uniqueKey }
+            page = res.page
+            totalPages = res.totalPages
+        } finally {
+            loading = false
+        }
+    }
+
+    val shouldLoadMore by remember {
+        derivedStateOf {
+            val lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            !loading && results.isNotEmpty() && page < totalPages && lastVisible >= results.lastIndex - 4
+        }
+    }
+
+    LaunchedEffect(shouldLoadMore) {
+        if (shouldLoadMore && !showForm) {
+            executeSearch(page + 1)
+        }
     }
 
     val categories = listOf(
@@ -240,6 +260,7 @@ fun FilterScreen(
                         Button(
                             onClick = {
                                 showForm = false
+                                results = emptyList()
                                 scope.launch { executeSearch(1) }
                             },
                             modifier = Modifier.weight(1f)
@@ -262,6 +283,7 @@ fun FilterScreen(
                 }
             } else {
                 LazyVerticalGrid(
+                    state = gridState,
                     columns = GridCells.Adaptive(minSize = 112.dp),
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -270,10 +292,7 @@ fun FilterScreen(
                         .fillMaxSize()
                         .padding(padding)
                 ) {
-                    itemsIndexed(results, key = { _, it -> it.uniqueKey }) { index, item ->
-                        if (index >= results.lastIndex - 4 && page < totalPages && !loading) {
-                            LaunchedEffect(page) { executeSearch(page + 1) }
-                        }
+                    items(results, key = { it.uniqueKey }) { item ->
                         PosterMediaCard(
                             item = item,
                             settings = settings,

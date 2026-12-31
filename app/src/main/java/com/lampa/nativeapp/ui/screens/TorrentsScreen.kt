@@ -10,17 +10,19 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Sort
@@ -41,6 +43,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -54,18 +57,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lampa.nativeapp.AppContainer
 import com.lampa.nativeapp.data.model.AppSettings
 import com.lampa.nativeapp.data.model.MediaItem
 import com.lampa.nativeapp.data.model.MediaType
-import com.lampa.nativeapp.data.model.TorrServerFileStat
 import com.lampa.nativeapp.data.model.TorrServerTorrent
 import com.lampa.nativeapp.data.model.TorrentFilterState
 import com.lampa.nativeapp.data.model.TorrentResult
@@ -75,6 +80,7 @@ import com.lampa.nativeapp.data.remote.TorrentParserClient
 import com.lampa.nativeapp.data.remote.TorrentTitleParser
 import com.lampa.nativeapp.ui.components.EmptyOrErrorState
 import com.lampa.nativeapp.ui.components.LoadingCenter
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -91,16 +97,19 @@ fun TorrentsScreen(
     onPlayStream: (streamUrl: String, playTitle: String, cardId: Int, mediaType: MediaType, season: Int, episode: Int) -> Unit
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     val settings by container.settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
     val scope = rememberCoroutineScope()
 
-    var searchQuery by remember { mutableStateOf(title.trim().ifBlank { originalTitle.trim() }) }
+    var searchQuery by rememberSaveable { mutableStateOf(title.trim().ifBlank { originalTitle.trim() }) }
     var rawResults by remember { mutableStateOf<List<TorrentResult>>(emptyList()) }
     var filterState by remember { mutableStateOf(TorrentFilterState()) }
     var loading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var sortMenuOpen by remember { mutableStateOf(false) }
 
+    var searchJob by remember { mutableStateOf<Job?>(null) }
+    var addTorrentJob by remember { mutableStateOf<Job?>(null) }
     var addingTorrent by remember { mutableStateOf(false) }
     var activeTorrTorrent by remember { mutableStateOf<TorrServerTorrent?>(null) }
     var torrError by remember { mutableStateOf<String?>(null) }
@@ -115,23 +124,32 @@ fun TorrentsScreen(
         ) else null
     }
 
-    suspend fun runSearch(q: String) {
-        loading = true
-        errorMessage = null
-        when (val outcome = container.torrentParser.search(q, movieItem)) {
-            is TorrentParserClient.SearchOutcome.Success -> {
-                rawResults = outcome.results
-            }
-            is TorrentParserClient.SearchOutcome.Error -> {
+    fun triggerSearch(q: String) {
+        searchJob?.cancel()
+        searchJob = scope.launch {
+            loading = true
+            errorMessage = null
+            try {
+                when (val outcome = container.torrentParser.search(q, movieItem)) {
+                    is TorrentParserClient.SearchOutcome.Success -> {
+                        rawResults = outcome.results
+                    }
+                    is TorrentParserClient.SearchOutcome.Error -> {
+                        rawResults = emptyList()
+                        errorMessage = outcome.message
+                    }
+                }
+            } catch (e: Exception) {
                 rawResults = emptyList()
-                errorMessage = outcome.message
+                errorMessage = e.localizedMessage ?: "Ошибка поиска"
+            } finally {
+                loading = false
             }
         }
-        loading = false
     }
 
     LaunchedEffect(Unit) {
-        runSearch(searchQuery)
+        triggerSearch(searchQuery)
     }
 
     val filtered = remember(rawResults, filterState) {
@@ -161,11 +179,22 @@ fun TorrentsScreen(
         rawResults.flatMap { it.parsed.voices }.distinct().take(10)
     }
 
-    fun launchExternalUri(uriString: String) {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uriString)).apply {
+    fun launchExternalUri(uriString: String, mime: String? = null) {
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            if (mime != null) {
+                setDataAndType(Uri.parse(uriString), mime)
+                if (settings.externalPlayerPackage.isNotBlank()) {
+                    setPackage(settings.externalPlayerPackage)
+                }
+            } else {
+                data = Uri.parse(uriString)
+            }
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { context.startActivity(intent) }
+            .onFailure {
+                torrError = "Не найдено приложение для открытия ссылки ($uriString)"
+            }
     }
 
     fun handleTorrentSelect(torrent: TorrentResult) {
@@ -175,18 +204,22 @@ fun TorrentsScreen(
             launchExternalUri(magnetOrLink)
             return
         }
-        scope.launch {
+        addTorrentJob?.cancel()
+        addTorrentJob = scope.launch {
             addingTorrent = true
             torrError = null
-            val res = container.torrServer.addAndWaitForFiles(
-                title = torrent.title,
-                magnetOrLink = magnetOrLink,
-                posterUrl = TmdbApi.imageUrl(movieItem?.posterPath, "w300", settings),
-                movie = movieItem
-            )
-            addingTorrent = false
-            res.onSuccess { activeTorrTorrent = it }
-                .onFailure { torrError = it.localizedMessage ?: "Ошибка TorrServer" }
+            try {
+                val res = container.torrServer.addAndWaitForFiles(
+                    title = torrent.title,
+                    magnetOrLink = magnetOrLink,
+                    posterUrl = TmdbApi.imageUrl(movieItem?.posterPath, "w300", settings),
+                    movie = movieItem
+                )
+                res.onSuccess { activeTorrTorrent = it }
+                    .onFailure { torrError = it.localizedMessage ?: "Ошибка TorrServer" }
+            } finally {
+                addingTorrent = false
+            }
         }
     }
 
@@ -240,15 +273,24 @@ fun TorrentsScreen(
                     onValueChange = { searchQuery = it },
                     placeholder = { Text("Уточнить запрос...") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(
+                        onSearch = {
+                            focusManager.clearFocus()
+                            triggerSearch(searchQuery)
+                        }
+                    ),
                     shape = RoundedCornerShape(24.dp),
                     modifier = Modifier.weight(1f)
                 )
-                IconButton(onClick = { scope.launch { runSearch(searchQuery) } }) {
+                IconButton(onClick = {
+                    focusManager.clearFocus()
+                    triggerSearch(searchQuery)
+                }) {
                     Icon(Icons.Rounded.Search, contentDescription = "Искать")
                 }
             }
 
-            // Quality & attribute filter chips
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -302,19 +344,29 @@ fun TorrentsScreen(
 
             when {
                 loading -> LoadingCenter("Ищем раздачи...")
-                errorMessage != null -> EmptyOrErrorState(
-                    title = "Не удалось получить торренты",
-                    subtitle = errorMessage.orEmpty(),
-                    isError = true,
-                    onRetry = onOpenSettings
-                )
+                errorMessage != null -> Column(modifier = Modifier.fillMaxSize()) {
+                    EmptyOrErrorState(
+                        title = "Не удалось получить торренты",
+                        subtitle = errorMessage.orEmpty(),
+                        isError = true,
+                        onRetry = { triggerSearch(searchQuery) }
+                    )
+                    OutlinedButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .padding(bottom = 24.dp)
+                    ) {
+                        Text("Открыть настройки парсера")
+                    }
+                }
                 filtered.isEmpty() -> EmptyOrErrorState("Раздачи не найдены")
                 else -> LazyColumn(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(filtered, key = { it.hash + it.tracker + it.sizeBytes }) { torrent ->
+                    itemsIndexed(filtered, key = { idx, t -> "${idx}_${t.hash}_${t.tracker}" }) { _, torrent ->
                         Card(
                             onClick = { handleTorrentSelect(torrent) },
                             shape = RoundedCornerShape(18.dp),
@@ -375,7 +427,10 @@ fun TorrentsScreen(
 
     if (addingTorrent) {
         AlertDialog(
-            onDismissRequest = { addingTorrent = false },
+            onDismissRequest = {
+                addTorrentJob?.cancel()
+                addingTorrent = false
+            },
             title = { Text("TorrServer") },
             text = {
                 Row(
@@ -386,14 +441,20 @@ fun TorrentsScreen(
                     Text("Получаем список файлов торрента...")
                 }
             },
-            confirmButton = {}
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = {
+                    addTorrentJob?.cancel()
+                    addingTorrent = false
+                }) { Text("Отмена") }
+            }
         )
     }
 
     if (torrError != null) {
         AlertDialog(
             onDismissRequest = { torrError = null },
-            title = { Text("Ошибка TorrServer") },
+            title = { Text("Ошибка") },
             text = { Text(torrError.orEmpty()) },
             confirmButton = {
                 TextButton(onClick = { torrError = null }) { Text("ОК") }
@@ -403,7 +464,12 @@ fun TorrentsScreen(
 
     activeTorrTorrent?.let { torr ->
         ModalBottomSheet(onDismissRequest = { activeTorrTorrent = null }) {
-            Column(modifier = Modifier.padding(bottom = 24.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(bottom = 16.dp)
+            ) {
                 Text(
                     torr.title,
                     style = MaterialTheme.typography.titleMedium,
@@ -411,45 +477,44 @@ fun TorrentsScreen(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
                 )
-                torr.files.forEach { file ->
-                    ListItem(
-                        headlineContent = { Text(file.displayTitle, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                        supportingContent = { Text(TorrentTitleParser.formatBytes(file.lengthBytes)) },
-                        leadingContent = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
-                        trailingContent = {
-                            if (file.viewed) {
-                                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            }
-                        },
-                        modifier = Modifier.clickable {
-                            val selectedHash = torr.hash
-                            activeTorrTorrent = null
-                            scope.launch {
-                                container.torrServer.markViewed(selectedHash, file.id)
-                                container.torrServer.preload(selectedHash, file.id)
-                                val streamUrl = container.torrServer.buildStreamUrl(selectedHash, file)
-                                if (settings.useExternalPlayer) {
-                                    val intent = Intent(Intent.ACTION_VIEW).apply {
-                                        setDataAndType(Uri.parse(streamUrl), "video/*")
-                                        if (settings.externalPlayerPackage.isNotBlank()) {
-                                            setPackage(settings.externalPlayerPackage)
-                                        }
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 460.dp)
+                ) {
+                    items(torr.files, key = { it.id }) { file ->
+                        ListItem(
+                            headlineContent = { Text(file.displayTitle, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                            supportingContent = { Text(TorrentTitleParser.formatBytes(file.lengthBytes)) },
+                            leadingContent = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
+                            trailingContent = {
+                                if (file.viewed) {
+                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                }
+                            },
+                            modifier = Modifier.clickable {
+                                val selectedHash = torr.hash
+                                activeTorrTorrent = null
+                                scope.launch {
+                                    container.torrServer.markViewed(selectedHash, file.id)
+                                    container.torrServer.preload(selectedHash, file.id)
+                                    val streamUrl = container.torrServer.buildStreamUrl(selectedHash, file)
+                                    if (settings.useExternalPlayer) {
+                                        launchExternalUri(streamUrl, "video/*")
+                                    } else {
+                                        onPlayStream(
+                                            streamUrl,
+                                            file.displayTitle,
+                                            cardId,
+                                            mediaType,
+                                            file.season ?: 0,
+                                            file.episode ?: 0
+                                        )
                                     }
-                                    runCatching { context.startActivity(intent) }
-                                } else {
-                                    onPlayStream(
-                                        streamUrl,
-                                        file.displayTitle,
-                                        cardId,
-                                        mediaType,
-                                        file.season ?: 0,
-                                        file.episode ?: 0
-                                    )
                                 }
                             }
-                        }
-                    )
+                        )
+                    }
                 }
             }
         }

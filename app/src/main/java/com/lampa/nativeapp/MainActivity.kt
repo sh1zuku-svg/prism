@@ -1,11 +1,13 @@
 package com.lampa.nativeapp
 
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -23,7 +25,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
@@ -35,6 +41,7 @@ import androidx.navigation.navArgument
 import com.lampa.nativeapp.data.model.AppSettings
 import com.lampa.nativeapp.data.model.MediaType
 import com.lampa.nativeapp.data.model.StartPage
+import com.lampa.nativeapp.ui.components.LoadingCenter
 import com.lampa.nativeapp.ui.navigation.LampaRoutes
 import com.lampa.nativeapp.ui.screens.AccountScreen
 import com.lampa.nativeapp.ui.screens.AchievementsScreen
@@ -69,14 +76,34 @@ class MainActivity : ComponentActivity() {
         val container = (application as LampaApplication).container
 
         setContent {
-            val settings by container.settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
+            val initialSettings by produceState<AppSettings?>(initialValue = null) {
+                value = container.settingsRepository.currentSettings()
+            }
+            val liveSettings by container.settingsRepository.settingsFlow.collectAsState(
+                initial = initialSettings ?: AppSettings()
+            )
+            val effectiveSettings = initialSettings?.let { liveSettings }
 
-            LampaTheme(
-                themeMode = settings.themeMode,
-                useDynamicColor = settings.useDynamicColor,
-                accentPalette = settings.accentPalette
-            ) {
-                LampaRootApp(container = container, settings = settings)
+            if (effectiveSettings == null) {
+                LampaTheme(
+                    themeMode = AppSettings().themeMode,
+                    useDynamicColor = AppSettings().useDynamicColor,
+                    accentPalette = AppSettings().accentPalette
+                ) {
+                    LoadingCenter()
+                }
+            } else {
+                LampaTheme(
+                    themeMode = effectiveSettings.themeMode,
+                    useDynamicColor = effectiveSettings.useDynamicColor,
+                    accentPalette = effectiveSettings.accentPalette
+                ) {
+                    LampaRootApp(
+                        container = container,
+                        settings = effectiveSettings,
+                        initialStartPage = initialSettings!!.startPage
+                    )
+                }
             }
         }
     }
@@ -85,8 +112,10 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun LampaRootApp(
     container: AppContainer,
-    settings: AppSettings
+    settings: AppSettings,
+    initialStartPage: StartPage
 ) {
+    val context = LocalContext.current
     val navController = rememberNavController()
     val backStack by navController.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route ?: LampaRoutes.HOME
@@ -100,9 +129,20 @@ private fun LampaRootApp(
     // Intercept play requests coming from JS plugins
     LaunchedEffect(Unit) {
         container.pluginBridge.playRequests.collect { req ->
-            navController.navigate(
-                LampaRoutes.player(req.url, req.title)
-            )
+            if (settings.useExternalPlayer) {
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(Uri.parse(req.url), "video/*")
+                    if (settings.externalPlayerPackage.isNotBlank()) {
+                        setPackage(settings.externalPlayerPackage)
+                    }
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                runCatching { context.startActivity(intent) }
+            } else {
+                LampaRoutes.player(req.url, req.title)?.let { route ->
+                    navController.navigate(route)
+                }
+            }
         }
     }
 
@@ -116,9 +156,14 @@ private fun LampaRootApp(
 
     val showBottomBar = currentRoute in topLevelTabs.map { it.first }
 
-    val startDestination = when (settings.startPage) {
-        StartPage.BOOKMARKS -> LampaRoutes.BOOKMARKS
-        else -> LampaRoutes.HOME
+    val startDestination = remember(initialStartPage) {
+        when (initialStartPage) {
+            StartPage.FEED -> LampaRoutes.FEED
+            StartPage.BOOKMARKS -> LampaRoutes.BOOKMARKS
+            StartPage.HISTORY -> LampaRoutes.HISTORY
+            StartPage.MY_TORRENTS -> LampaRoutes.MY_TORRENTS
+            StartPage.MAIN -> LampaRoutes.HOME
+        }
     }
 
     Scaffold(
@@ -148,7 +193,15 @@ private fun LampaRootApp(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(bottom = if (showBottomBar) padding.calculateBottomPadding() else 0.dp)
+                .then(
+                    if (showBottomBar) {
+                        Modifier
+                            .padding(bottom = padding.calculateBottomPadding())
+                            .consumeWindowInsets(padding)
+                    } else {
+                        Modifier
+                    }
+                )
         ) {
             NavHost(
                 navController = navController,
@@ -250,8 +303,8 @@ private fun LampaRootApp(
                         navArgument("title") { type = NavType.StringType }
                     )
                 ) { entry ->
-                    val cid = Uri.decode(entry.arguments?.getString("id").orEmpty())
-                    val title = Uri.decode(entry.arguments?.getString("title").orEmpty())
+                    val cid = entry.arguments?.getString("id").orEmpty()
+                    val title = entry.arguments?.getString("title").orEmpty()
                     PagedListScreen(
                         title = title,
                         source = "cub",
@@ -283,7 +336,7 @@ private fun LampaRootApp(
                     route = LampaRoutes.CATEGORY,
                     arguments = listOf(navArgument("category") { type = NavType.StringType })
                 ) { entry ->
-                    val cat = Uri.decode(entry.arguments?.getString("category").orEmpty())
+                    val cat = entry.arguments?.getString("category").orEmpty()
                     CategoryScreen(
                         category = cat,
                         container = container,
@@ -302,9 +355,9 @@ private fun LampaRootApp(
                         navArgument("mediaType") { type = NavType.StringType }
                     )
                 ) { entry ->
-                    val src = Uri.decode(entry.arguments?.getString("source").orEmpty())
-                    val path = Uri.decode(entry.arguments?.getString("path").orEmpty())
-                    val title = Uri.decode(entry.arguments?.getString("title").orEmpty())
+                    val src = entry.arguments?.getString("source").orEmpty()
+                    val path = entry.arguments?.getString("path").orEmpty()
+                    val title = entry.arguments?.getString("title").orEmpty()
                     val mt = if (entry.arguments?.getString("mediaType") == "tv") MediaType.TV else MediaType.MOVIE
                     PagedListScreen(
                         title = title,
@@ -364,9 +417,9 @@ private fun LampaRootApp(
                 ) { entry ->
                     val mt = if (entry.arguments?.getString("mediaType") == "tv") MediaType.TV else MediaType.MOVIE
                     val id = entry.arguments?.getInt("id") ?: 0
-                    val t = Uri.decode(entry.arguments?.getString("title").orEmpty())
-                    val ot = Uri.decode(entry.arguments?.getString("originalTitle").orEmpty())
-                    val y = Uri.decode(entry.arguments?.getString("year").orEmpty())
+                    val t = entry.arguments?.getString("title").orEmpty()
+                    val ot = entry.arguments?.getString("originalTitle").orEmpty()
+                    val y = entry.arguments?.getString("year").orEmpty()
                     TorrentsScreen(
                         mediaType = mt,
                         cardId = id,
@@ -377,7 +430,9 @@ private fun LampaRootApp(
                         onBack = { navController.popBackStack() },
                         onOpenSettings = { navController.navigate(LampaRoutes.SETTINGS) },
                         onPlayStream = { streamUrl, playTitle, cId, mType, s, e ->
-                            navController.navigate(LampaRoutes.player(streamUrl, playTitle, cId, mType, s, e))
+                            LampaRoutes.player(streamUrl, playTitle, cId, mType, s, e)?.let { route ->
+                                navController.navigate(route)
+                            }
                         }
                     )
                 }
@@ -393,8 +448,8 @@ private fun LampaRootApp(
                         navArgument("episode") { type = NavType.IntType }
                     )
                 ) { entry ->
-                    val streamUrl = Uri.decode(entry.arguments?.getString("url").orEmpty())
-                    val title = Uri.decode(entry.arguments?.getString("title").orEmpty())
+                    val streamUrl = entry.arguments?.getString("url").orEmpty()
+                    val title = entry.arguments?.getString("title").orEmpty()
                     val cardId = entry.arguments?.getInt("cardId") ?: 0
                     val mt = if (entry.arguments?.getString("mediaType") == "tv") MediaType.TV else MediaType.MOVIE
                     val season = entry.arguments?.getInt("season") ?: 0
@@ -436,7 +491,11 @@ private fun LampaRootApp(
                 }
 
                 composable(LampaRoutes.NOTICES) {
-                    NoticesScreen(container = container, onBack = { navController.popBackStack() })
+                    NoticesScreen(
+                        container = container,
+                        onBack = { navController.popBackStack() },
+                        onOpenDetail = { mt, id -> navController.navigate(LampaRoutes.detail(mt, id)) }
+                    )
                 }
 
                 composable(LampaRoutes.ACHIEVEMENTS) {
@@ -449,7 +508,9 @@ private fun LampaRootApp(
                         onBack = { navController.popBackStack() },
                         onOpenSettings = { navController.navigate(LampaRoutes.SETTINGS) },
                         onPlayStream = { url, title, cId, mt, s, e ->
-                            navController.navigate(LampaRoutes.player(url, title, cId, mt, s, e))
+                            LampaRoutes.player(url, title, cId, mt, s, e)?.let { route ->
+                                navController.navigate(route)
+                            }
                         }
                     )
                 }

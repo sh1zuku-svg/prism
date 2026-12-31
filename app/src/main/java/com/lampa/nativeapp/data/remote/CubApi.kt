@@ -23,12 +23,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -59,7 +54,7 @@ class CubApi(
             client.newCall(builder.build()).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
                 val raw = resp.body?.string() ?: return@use null
-                json.parseToJsonElement(raw).jsonObject
+                json.parseToJsonElement(raw).asObjectOrNull()
             }
         }.getOrNull()
     }
@@ -83,7 +78,7 @@ class CubApi(
         runCatching {
             client.newCall(builder.build()).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
-                val obj = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull()
+                val obj = runCatching { json.parseToJsonElement(raw).asObjectOrNull() }.getOrNull()
                 resp.code to obj
             }
         }.getOrElse { 0 to null }
@@ -146,9 +141,9 @@ class CubApi(
         }.map { it.await() }
 
         PagedResult(
-            page = obj["page"]?.jsonPrimitive?.intOrNull ?: page,
-            totalPages = obj["total_pages"]?.jsonPrimitive?.intOrNull ?: 1,
-            totalResults = obj["total_results"]?.jsonPrimitive?.intOrNull ?: enriched.size,
+            page = obj["page"].asIntOrNull() ?: page,
+            totalPages = obj["total_pages"].asIntOrNull() ?: 1,
+            totalResults = obj["total_results"].asIntOrNull() ?: enriched.size,
             results = enriched
         )
     }
@@ -156,14 +151,14 @@ class CubApi(
     suspend fun loadCollections(category: String = "new"): List<CollectionCatalogItem> {
         val dom = domain()
         val obj = getJson("https://$dom/api/collections/list?category=$category") ?: return emptyList()
-        return obj["results"]?.jsonArray?.mapNotNull { el ->
-            val c = el.jsonObject
-            val id = c["id"]?.jsonPrimitive?.content ?: return@mapNotNull null
+        return obj["results"].asArrayOrNull()?.mapNotNull { el ->
+            val c = el.asObjectOrNull() ?: return@mapNotNull null
+            val id = c["id"].asStringOrNull() ?: return@mapNotNull null
             CollectionCatalogItem(
                 id = id,
-                title = c["title"]?.jsonPrimitive?.content ?: "Подборка",
-                posterPath = c["poster_path"]?.jsonPrimitive?.content?.takeIf { it != "null" },
-                backdropPath = c["backdrop_path"]?.jsonPrimitive?.content?.takeIf { it != "null" }
+                title = c["title"].asStringOrNull() ?: "Подборка",
+                posterPath = c["poster_path"].asStringOrNull(),
+                backdropPath = c["backdrop_path"].asStringOrNull()
             )
         }.orEmpty()
     }
@@ -175,9 +170,9 @@ class CubApi(
             ?: return PagedResult(page, page, 0, emptyList())
         val items = tmdbApi.parseResults(obj, MediaType.MOVIE, settings)
         return PagedResult(
-            page = obj["page"]?.jsonPrimitive?.intOrNull ?: page,
-            totalPages = obj["total_pages"]?.jsonPrimitive?.intOrNull ?: 1,
-            totalResults = obj["total_results"]?.jsonPrimitive?.intOrNull ?: items.size,
+            page = obj["page"].asIntOrNull() ?: page,
+            totalPages = obj["total_pages"].asIntOrNull() ?: 1,
+            totalResults = obj["total_results"].asIntOrNull() ?: items.size,
             results = items
         )
     }
@@ -186,21 +181,19 @@ class CubApi(
         val dom = domain()
         val settings = settingsRepository.currentSettings()
         val obj = getJson("https://$dom/api/feed/all") ?: return emptyList()
-        val arr = obj["results"]?.jsonArray ?: obj["feed"]?.jsonArray ?: return emptyList()
+        val arr = obj["results"].asArrayOrNull() ?: obj["feed"].asArrayOrNull() ?: return emptyList()
         return arr.mapIndexedNotNull { idx, el ->
-            val f = el.jsonObject
-            val type = f["type"]?.jsonPrimitive?.content ?: "popular"
-            val cardType = if (f["card_type"]?.jsonPrimitive?.content == "tv") MediaType.TV else MediaType.MOVIE
-            val dataObj = f["data"]?.jsonObject ?: return@mapIndexedNotNull null
-            val cardId = f["card_id"]?.jsonPrimitive?.intOrNull ?: dataObj["id"]?.jsonPrimitive?.intOrNull ?: idx
+            val f = el.asObjectOrNull() ?: return@mapIndexedNotNull null
+            val type = f["type"].asStringOrNull() ?: "popular"
+            val cardType = if (f["card_type"].asStringOrNull() == "tv") MediaType.TV else MediaType.MOVIE
+            val dataObj = f["data"].asObjectOrNull() ?: return@mapIndexedNotNull null
+            val cardId = f["card_id"].asIntOrNull() ?: dataObj["id"].asIntOrNull() ?: idx
             val parsedCard = tmdbApi.parseMediaObject(
-                JsonObject(dataObj + mapOf("id" to kotlinx.serialization.json.JsonPrimitive(cardId))),
+                JsonObject(dataObj + mapOf("id" to JsonPrimitive(cardId))),
                 cardType,
                 settings
             ) ?: return@mapIndexedNotNull null
-            val still = dataObj["episode"]?.let {
-                if (it is JsonObject) it["still_path"]?.jsonPrimitive?.content?.takeIf { s -> s != "null" } else null
-            }
+            val still = dataObj["episode"].asObjectOrNull()?.get("still_path").asStringOrNull()
             FeedItem(
                 id = "${type}_${cardId}_$idx",
                 type = type,
@@ -216,10 +209,10 @@ class CubApi(
     suspend fun loadReactions(mediaType: MediaType, id: Int): List<ReactionItem> {
         val dom = domain()
         val obj = getJson("https://$dom/api/reactions/get/${mediaType.apiValue}_$id") ?: return emptyList()
-        return obj["result"]?.jsonArray?.mapNotNull { el ->
-            val r = el.jsonObject
-            val type = r["type"]?.jsonPrimitive?.content ?: return@mapNotNull null
-            val counter = r["counter"]?.jsonPrimitive?.intOrNull ?: 0
+        return obj["result"].asArrayOrNull()?.mapNotNull { el ->
+            val r = el.asObjectOrNull() ?: return@mapNotNull null
+            val type = r["type"].asStringOrNull() ?: return@mapNotNull null
+            val counter = r["counter"].asIntOrNull() ?: 0
             ReactionItem(type, counter)
         }.orEmpty().sortedByDescending { it.counter }
     }
@@ -228,23 +221,24 @@ class CubApi(
         val dom = domain()
         val uid = settingsRepository.getOrCreateUid()
         val obj = getJson("https://$dom/api/reactions/add/${mediaType.apiValue}_$id/$reactionType?uid=$uid")
-        return obj != null && obj["error"] == null
+        return obj != null && obj["error"].asStringOrNull() == null
     }
 
     suspend fun loadComments(mediaType: MediaType, id: Int, page: Int = 1): List<CommentItem> {
         val dom = domain()
         val lang = settingsRepository.currentSettings().appLanguage.ifBlank { "ru" }
         val obj = getJson("https://$dom/api/discuss/get/${mediaType.apiValue}_$id/$page/$lang") ?: return emptyList()
-        return obj["result"]?.jsonArray?.mapNotNull { el ->
-            val c = el.jsonObject
+        return obj["result"].asArrayOrNull()?.mapNotNull { el ->
+            val c = el.asObjectOrNull() ?: return@mapNotNull null
+            val userObj = c["user"].asObjectOrNull()
             CommentItem(
-                id = c["id"]?.jsonPrimitive?.intOrNull?.toLong() ?: 0L,
-                userName = c["user"]?.jsonObject?.get("name")?.jsonPrimitive?.content
-                    ?: c["name"]?.jsonPrimitive?.content ?: "Пользователь",
-                avatar = c["user"]?.jsonObject?.get("avatar")?.jsonPrimitive?.content.orEmpty(),
-                text = c["comment"]?.jsonPrimitive?.content ?: c["text"]?.jsonPrimitive?.content ?: return@mapNotNull null,
-                date = c["date"]?.jsonPrimitive?.content ?: "",
-                likes = c["likes"]?.jsonPrimitive?.intOrNull ?: 0
+                id = c["id"].asLongOrNull() ?: 0L,
+                userName = userObj?.get("name").asStringOrNull()
+                    ?: c["name"].asStringOrNull() ?: "Пользователь",
+                avatar = userObj?.get("avatar").asStringOrNull().orEmpty(),
+                text = c["comment"].asStringOrNull() ?: c["text"].asStringOrNull() ?: return@mapNotNull null,
+                date = c["date"].asStringOrNull().orEmpty(),
+                likes = c["likes"].asIntOrNull() ?: 0
             )
         }.orEmpty()
     }
@@ -259,7 +253,9 @@ class CubApi(
             ),
             withAuth = true
         )
-        return code in 200..299 && (obj?.get("secuses")?.jsonPrimitive?.booleanOrNull != false)
+        return code in 200..299 &&
+            obj?.get("error").asStringOrNull() == null &&
+            obj?.get("secuses").asBooleanOrNull() != false
     }
 
     // --- CUB Account & Auth ---
@@ -271,13 +267,13 @@ class CubApi(
             params = mapOf("client" to "lampa")
         )
         if (code !in 200..299 || obj == null) return null
-        val userCode = obj["user_code"]?.jsonPrimitive?.content ?: return null
-        val deviceCode = obj["device_code"]?.jsonPrimitive?.content ?: return null
+        val userCode = obj["user_code"].asStringOrNull() ?: return null
+        val deviceCode = obj["device_code"].asStringOrNull() ?: return null
         return DeviceCodeSession(
             deviceCode = deviceCode,
             userCode = userCode,
-            expiresInSeconds = obj["expires_in"]?.jsonPrimitive?.intOrNull ?: 600,
-            intervalSeconds = obj["interval"]?.jsonPrimitive?.intOrNull ?: 5,
+            expiresInSeconds = obj["expires_in"].asIntOrNull() ?: 600,
+            intervalSeconds = obj["interval"].asIntOrNull() ?: 5,
             verificationUrl = "https://$dom/activate?code=$userCode"
         )
     }
@@ -289,7 +285,7 @@ class CubApi(
             params = mapOf("device_code" to deviceCode)
         )
         if (code !in 200..299 || obj == null) return null
-        if (obj["status"]?.jsonPrimitive?.content != "approved") return null
+        if (obj["status"].asStringOrNull() != "approved") return null
         return parseAccountResponse(obj)?.also { settingsRepository.saveAccount(it) }
     }
 
@@ -317,7 +313,7 @@ class CubApi(
             settingsRepository.saveAccount(account)
             account to null
         } else {
-            val msg = obj["text"]?.jsonPrimitive?.content ?: "Неверный логин или пароль"
+            val msg = obj["text"].asStringOrNull() ?: "Неверный логин или пароль"
             null to msg
         }
     }
@@ -331,14 +327,14 @@ class CubApi(
     suspend fun loadProfiles(): List<CubProfile> {
         val dom = domain()
         val obj = getJson("https://$dom/api/profiles/all", withAuth = true) ?: return emptyList()
-        return obj["profiles"]?.jsonArray?.mapNotNull { el ->
-            val p = el.jsonObject
+        return obj["profiles"].asArrayOrNull()?.mapNotNull { el ->
+            val p = el.asObjectOrNull() ?: return@mapNotNull null
             CubProfile(
-                id = p["id"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null,
-                name = p["name"]?.jsonPrimitive?.content ?: "Профиль",
-                icon = p["icon"]?.jsonPrimitive?.content.orEmpty(),
-                child = p["child"]?.jsonPrimitive?.booleanOrNull ?: false,
-                age = p["age"]?.jsonPrimitive?.intOrNull ?: 18
+                id = p["id"].asIntOrNull() ?: return@mapNotNull null,
+                name = p["name"].asStringOrNull() ?: "Профиль",
+                icon = p["icon"].asStringOrNull().orEmpty(),
+                child = p["child"].asBooleanOrNull() ?: false,
+                age = p["age"].asIntOrNull() ?: 18
             )
         }.orEmpty()
     }
@@ -350,19 +346,23 @@ class CubApi(
 
     suspend fun loadNotices(): List<CubNotice> {
         val dom = domain()
+        val settings = settingsRepository.currentSettings()
         val obj = getJson("https://$dom/api/notice/all?with=friend_recommend,person_movie", withAuth = true)
             ?: return emptyList()
-        return obj["notice"]?.jsonArray?.mapNotNull { el ->
-            val n = el.jsonObject
-            val data = n["data"]?.jsonObject
+        return obj["notice"].asArrayOrNull()?.mapNotNull { el ->
+            val n = el.asObjectOrNull() ?: return@mapNotNull null
+            val data = n["data"].asObjectOrNull()
+            val cardObj = data?.get("card").asObjectOrNull()
+            val parsedCard = cardObj?.let { tmdbApi.parseMediaObject(it, MediaType.TV, settings) }
             CubNotice(
-                id = n["id"]?.jsonPrimitive?.content ?: System.nanoTime().toString(),
-                title = data?.get("title")?.jsonPrimitive?.content ?: n["title"]?.jsonPrimitive?.content ?: "Уведомление",
-                description = data?.get("text")?.jsonPrimitive?.content ?: n["text"]?.jsonPrimitive?.content.orEmpty(),
-                time = n["date"]?.jsonPrimitive?.content.orEmpty(),
-                season = data?.get("season")?.jsonPrimitive?.intOrNull,
-                episode = data?.get("episode")?.jsonPrimitive?.intOrNull,
-                voice = data?.get("voice")?.jsonPrimitive?.content
+                id = n["id"].asStringOrNull() ?: System.nanoTime().toString(),
+                title = data?.get("title").asStringOrNull() ?: n["title"].asStringOrNull() ?: "Уведомление",
+                description = data?.get("text").asStringOrNull() ?: n["text"].asStringOrNull().orEmpty(),
+                time = n["date"].asStringOrNull().orEmpty(),
+                card = parsedCard,
+                season = data?.get("season").asIntOrNull(),
+                episode = data?.get("episode").asIntOrNull(),
+                voice = data?.get("voice").asStringOrNull()
             )
         }.orEmpty()
     }
@@ -371,10 +371,10 @@ class CubApi(
         val dom = domain()
         val settings = settingsRepository.currentSettings()
         val obj = getJson("https://$dom/api/notifications/all", withAuth = true) ?: return emptyList()
-        return obj["notifications"]?.jsonArray?.mapNotNull { el ->
-            val n = el.jsonObject
-            val cardStr = n["card"]?.jsonPrimitive?.content ?: return@mapNotNull null
-            val cardObj = runCatching { json.parseToJsonElement(cardStr).jsonObject }.getOrNull()
+        return obj["notifications"].asArrayOrNull()?.mapNotNull { el ->
+            val n = el.asObjectOrNull() ?: return@mapNotNull null
+            val cardStr = n["card"].asStringOrNull() ?: return@mapNotNull null
+            val cardObj = runCatching { json.parseToJsonElement(cardStr).asObjectOrNull() }.getOrNull()
                 ?: return@mapNotNull null
             tmdbApi.parseMediaObject(cardObj, MediaType.TV, settings)
         }.orEmpty()
@@ -383,16 +383,16 @@ class CubApi(
     suspend fun loadAchievements(): List<CubAchievement> {
         val dom = domain()
         val obj = getJson("https://$dom/api/achievements/all", withAuth = true) ?: return emptyList()
-        return obj["achievements"]?.jsonArray?.mapNotNull { el ->
-            val a = el.jsonObject
+        return obj["achievements"].asArrayOrNull()?.mapNotNull { el ->
+            val a = el.asObjectOrNull() ?: return@mapNotNull null
             CubAchievement(
-                id = a["id"]?.jsonPrimitive?.content ?: return@mapNotNull null,
-                title = a["name"]?.jsonPrimitive?.content ?: "Достижение",
-                description = a["descr"]?.jsonPrimitive?.content.orEmpty(),
-                iconUrl = a["icon"]?.jsonPrimitive?.content,
-                unlocked = a["unlocked"]?.jsonPrimitive?.booleanOrNull ?: false,
-                progress = a["progress"]?.jsonPrimitive?.intOrNull ?: 0,
-                target = a["target"]?.jsonPrimitive?.intOrNull ?: 1
+                id = a["id"].asStringOrNull() ?: return@mapNotNull null,
+                title = a["name"].asStringOrNull() ?: "Достижение",
+                description = a["descr"].asStringOrNull().orEmpty(),
+                iconUrl = a["icon"].asStringOrNull(),
+                unlocked = a["unlocked"].asBooleanOrNull() ?: false,
+                progress = a["progress"].asIntOrNull() ?: 0,
+                target = a["target"].asIntOrNull() ?: 1
             )
         }.orEmpty()
     }
@@ -401,11 +401,11 @@ class CubApi(
         val dom = domain()
         val settings = settingsRepository.currentSettings()
         val obj = getJson("https://$dom/api/bookmarks/all", withAuth = true) ?: return emptyList()
-        return obj["bookmarks"]?.jsonArray?.mapNotNull { el ->
-            val b = el.jsonObject
-            val type = b["type"]?.jsonPrimitive?.content ?: return@mapNotNull null
-            val dataStr = b["data"]?.jsonPrimitive?.content ?: return@mapNotNull null
-            val cardObj = runCatching { json.parseToJsonElement(dataStr).jsonObject }.getOrNull()
+        return obj["bookmarks"].asArrayOrNull()?.mapNotNull { el ->
+            val b = el.asObjectOrNull() ?: return@mapNotNull null
+            val type = b["type"].asStringOrNull() ?: return@mapNotNull null
+            val dataStr = b["data"].asStringOrNull() ?: return@mapNotNull null
+            val cardObj = runCatching { json.parseToJsonElement(dataStr).asObjectOrNull() }.getOrNull()
                 ?: return@mapNotNull null
             val item = tmdbApi.parseMediaObject(cardObj, MediaType.MOVIE, settings) ?: return@mapNotNull null
             BookmarkEntity(
@@ -429,7 +429,14 @@ class CubApi(
         val account = settingsRepository.currentAccount()
         if (!account.isLoggedIn) return
         val dom = domain()
-        val cardJson = """{"id":${item.id},"title":${jsonString(item.title)},"name":${if (item.mediaType == MediaType.TV) jsonString(item.title) else "null"},"poster_path":${jsonString(item.posterPath)},"backdrop_path":${jsonString(item.backdropPath)},"release_date":${jsonString(item.releaseDate)},"vote_average":${item.voteAverage}}"""
+        val titleField = if (item.mediaType == MediaType.TV) {
+            """"name":"${item.title.escapeJson()}""""
+        } else {
+            """"title":"${item.title.escapeJson()}""""
+        }
+        val posterJson = item.posterPath?.let { "\"${it.escapeJson()}\"" } ?: "null"
+        val backdropJson = item.backdropPath?.let { "\"${it.escapeJson()}\"" } ?: "null"
+        val cardJson = """{"id":${item.id},$titleField,"poster_path":$posterJson,"backdrop_path":$backdropJson,"release_date":"${item.releaseDate.escapeJson()}","vote_average":${item.voteAverage}}"""
         postForm(
             url = "https://$dom/api/bookmarks/$method",
             params = mapOf(
@@ -441,64 +448,68 @@ class CubApi(
         )
     }
 
-    suspend fun loadExtensionsStore(): Map<String, List<CubExtension>> {
+    suspend fun loadExtensionsStore(): Result<Map<String, List<CubExtension>>> {
         val dom = domain()
-        val obj = getJson("https://$dom/api/extensions/list", withAuth = true) ?: return emptyMap()
+        val obj = getJson("https://$dom/api/extensions/list", withAuth = true)
+            ?: return Result.failure(IllegalStateException("Не удалось загрузить каталог расширений CUB"))
         val out = linkedMapOf<String, List<CubExtension>>()
-        val results = obj["results"]?.jsonArray
+        val results = obj["results"].asArrayOrNull()
         if (results != null) {
             results.forEach { catEl ->
-                val cat = catEl.jsonObject
-                val title = cat["title"]?.jsonPrimitive?.content ?: "Расширения"
-                val items = cat["results"]?.jsonArray?.mapNotNull { parseExtension(it.jsonObject, dom, title) }.orEmpty()
+                val cat = catEl.asObjectOrNull() ?: return@forEach
+                val title = cat["title"].asStringOrNull() ?: "Расширения"
+                val items = cat["results"].asArrayOrNull()?.mapNotNull { el ->
+                    el.asObjectOrNull()?.let { parseExtension(it, dom, title) }
+                }.orEmpty()
                 if (items.isNotEmpty()) out[title] = items
             }
         } else {
-            val best = obj["best"]?.jsonArray?.mapNotNull { parseExtension(it.jsonObject, dom, "Популярные") }.orEmpty()
-            val all = obj["plugins"]?.jsonArray?.mapNotNull { parseExtension(it.jsonObject, dom, "Библиотека") }.orEmpty()
+            val best = obj["best"].asArrayOrNull()?.mapNotNull { el ->
+                el.asObjectOrNull()?.let { parseExtension(it, dom, "Популярные") }
+            }.orEmpty()
+            val all = obj["plugins"].asArrayOrNull()?.mapNotNull { el ->
+                el.asObjectOrNull()?.let { parseExtension(it, dom, "Библиотека") }
+            }.orEmpty()
             if (best.isNotEmpty()) out["Популярные"] = best
             if (all.isNotEmpty()) out["Библиотека"] = all
         }
-        return out
+        return Result.success(out)
     }
 
     private fun parseExtension(obj: JsonObject, dom: String, category: String): CubExtension? {
-        val link = obj["link"]?.jsonPrimitive?.content ?: obj["url"]?.jsonPrimitive?.content ?: return null
-        val icon = obj["icon"]?.jsonPrimitive?.content?.takeIf { it != "null" && it.isNotBlank() }
+        val link = obj["link"].asStringOrNull() ?: obj["url"].asStringOrNull() ?: return null
+        val icon = obj["icon"].asStringOrNull()?.takeIf { it.isNotBlank() }
         return CubExtension(
-            id = obj["id"]?.jsonPrimitive?.content ?: link,
-            name = obj["name"]?.jsonPrimitive?.content ?: "Плагин",
-            description = obj["descr"]?.jsonPrimitive?.content.orEmpty(),
-            instruction = obj["instruction"]?.jsonPrimitive?.content.orEmpty(),
-            author = obj["author"]?.jsonPrimitive?.content.orEmpty(),
+            id = obj["id"].asStringOrNull() ?: link,
+            name = obj["name"].asStringOrNull() ?: "Плагин",
+            description = obj["descr"].asStringOrNull().orEmpty(),
+            instruction = obj["instruction"].asStringOrNull().orEmpty(),
+            author = obj["author"].asStringOrNull().orEmpty(),
             url = link,
             iconUrl = icon?.let { "https://$dom/img/extensions/icons/$it" },
-            colorHex = obj["color"]?.jsonPrimitive?.content,
-            installsCount = obj["installs"]?.jsonPrimitive?.intOrNull ?: 0,
+            colorHex = obj["color"].asStringOrNull(),
+            installsCount = obj["installs"].asIntOrNull() ?: 0,
             category = category,
-            price = obj["price"]?.jsonPrimitive?.content.orEmpty()
+            price = obj["price"].asStringOrNull().orEmpty()
         )
     }
 
     private fun parseAccountResponse(obj: JsonObject): CubAccount? {
-        val token = obj["token"]?.jsonPrimitive?.content ?: return null
-        val email = obj["email"]?.jsonPrimitive?.content.orEmpty()
-        val pObj = obj["profile"]?.let { if (it is JsonObject) it else null }
+        val token = obj["token"].asStringOrNull()?.takeIf { it.isNotBlank() } ?: return null
+        val email = obj["email"].asStringOrNull().orEmpty()
+        val pObj = obj["profile"].asObjectOrNull()
         val profile = CubProfile(
-            id = pObj?.get("id")?.jsonPrimitive?.intOrNull ?: 0,
-            name = pObj?.get("name")?.jsonPrimitive?.content ?: email.substringBefore('@').ifBlank { "Профиль" },
-            icon = pObj?.get("icon")?.jsonPrimitive?.content.orEmpty(),
-            child = pObj?.get("child")?.jsonPrimitive?.booleanOrNull ?: false,
-            age = pObj?.get("age")?.jsonPrimitive?.intOrNull ?: 18
+            id = pObj?.get("id").asIntOrNull() ?: 0,
+            name = pObj?.get("name").asStringOrNull() ?: email.substringBefore('@').ifBlank { "Профиль" },
+            icon = pObj?.get("icon").asStringOrNull().orEmpty(),
+            child = pObj?.get("child").asBooleanOrNull() ?: false,
+            age = pObj?.get("age").asIntOrNull() ?: 18
         )
         return CubAccount(
             email = email,
             token = token,
             profile = profile,
-            userId = obj["id"]?.jsonPrimitive?.intOrNull ?: 0
+            userId = obj["id"].asIntOrNull() ?: 0
         )
     }
-
-    private fun jsonString(value: String?): String =
-        if (value == null) "null" else "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
 }

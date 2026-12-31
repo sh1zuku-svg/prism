@@ -13,16 +13,11 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.longOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLEncoder
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 class TorrentParserClient(
@@ -61,8 +56,8 @@ class TorrentParserClient(
     ): SearchOutcome = coroutineScope {
         val links = selectLinks(
             settings.parserUseLink,
-            settings.jackettUrl.replace("jacred.xyz", "jac.red") to settings.jackettKey,
-            settings.jackettUrlTwo.replace("jacred.xyz", "jac.red") to settings.jackettKeyTwo
+            settings.jackettUrl to settings.jackettKey,
+            settings.jackettUrlTwo to settings.jackettKeyTwo
         )
         if (links.isEmpty()) {
             return@coroutineScope SearchOutcome.Error("Укажите URL парсера Jackett в настройках")
@@ -71,7 +66,7 @@ class TorrentParserClient(
         val http = clientWithTimeout(settings.parserTimeoutSeconds)
         val outcomes = links.map { (rawBase, apiKey) ->
             async(Dispatchers.IO) {
-                val base = normalizeUrl(rawBase)
+                val base = normalizeBaseUrl(rawBase)
                 val indexer = if (settings.jackettHealthyOnly) "status:healthy" else "all"
                 val qEnc = URLEncoder.encode(query.trim(), "UTF-8")
                 val url = buildString {
@@ -106,27 +101,29 @@ class TorrentParserClient(
                     return SearchOutcome.Error("Jackett ответил ошибкой HTTP ${resp.code} ($base)")
                 }
                 val body = resp.body?.string() ?: return SearchOutcome.Error("Пустой ответ от $base")
-                val root = json.parseToJsonElement(body).jsonObject
-                val arr = root["Results"]?.jsonArray
+                val root = json.parseToJsonElement(body).asObjectOrNull()
                     ?: return SearchOutcome.Error("Неверный формат ответа Jackett ($base)")
+                val arr = root["Results"].asArrayOrNull()
+                    ?: return SearchOutcome.Error("Нет поля Results от Jackett ($base)")
                 val list = arr.mapNotNull { el ->
-                    val o = el.jsonObject
-                    val title = o["Title"]?.jsonPrimitive?.content ?: return@mapNotNull null
-                    val magnet = o["MagnetUri"]?.jsonPrimitive?.content?.takeIf { it != "null" }.orEmpty()
-                    val link = o["Link"]?.jsonPrimitive?.content?.takeIf { it != "null" }.orEmpty()
+                    val o = el.asObjectOrNull() ?: return@mapNotNull null
+                    val title = o["Title"].asStringOrNull() ?: return@mapNotNull null
+                    val magnet = o["MagnetUri"].asStringOrNull().orEmpty()
+                    val link = o["Link"].asStringOrNull().orEmpty()
                     if (magnet.isBlank() && link.isBlank()) return@mapNotNull null
-                    val sizeBytes = o["Size"]?.jsonPrimitive?.longOrNull ?: 0L
-                    val hash = title.hashCode().toUInt().toString(16)
+                    val sizeBytes = o["Size"].asLongOrNull() ?: 0L
+                    val tracker = o["Tracker"].asStringOrNull().orEmpty()
+                    val hash = extractOrComputeHash(magnet, link, title, sizeBytes, tracker)
                     TorrentResult(
                         title = title,
-                        tracker = o["Tracker"]?.jsonPrimitive?.content.orEmpty(),
+                        tracker = tracker,
                         sizeBytes = sizeBytes,
                         sizeFormatted = TorrentTitleParser.formatBytes(sizeBytes),
-                        seeders = o["Seeders"]?.jsonPrimitive?.intOrNull ?: 0,
-                        peers = o["Peers"]?.jsonPrimitive?.intOrNull ?: 0,
+                        seeders = o["Seeders"].asIntOrNull() ?: 0,
+                        peers = o["Peers"].asIntOrNull() ?: 0,
                         magnetUri = magnet,
                         link = link,
-                        publishDateText = o["PublishDate"]?.jsonPrimitive?.content?.take(10).orEmpty(),
+                        publishDateText = o["PublishDate"].asStringOrNull()?.take(10).orEmpty(),
                         hash = hash,
                         viewed = hash in viewedHashes,
                         parsed = TorrentTitleParser.parse(title)
@@ -157,7 +154,7 @@ class TorrentParserClient(
         val http = clientWithTimeout(settings.parserTimeoutSeconds)
         val outcomes = links.map { (rawBase, apiKey) ->
             async(Dispatchers.IO) {
-                val base = normalizeUrl(rawBase)
+                val base = normalizeBaseUrl(rawBase)
                 val qEnc = URLEncoder.encode(query.trim(), "UTF-8")
                 val type = if (movie?.mediaType == MediaType.TV) "tvsearch" else "search"
                 val url = buildString {
@@ -173,25 +170,28 @@ class TorrentParserClient(
                             return@async SearchOutcome.Error("Prowlarr ошибка HTTP ${resp.code} ($base)")
                         }
                         val body = resp.body?.string() ?: return@async SearchOutcome.Error("Пустой ответ от $base")
-                        val arr = json.parseToJsonElement(body).jsonArray
+                        val arr = json.parseToJsonElement(body).asArrayOrNull()
+                            ?: return@async SearchOutcome.Error("Неверный формат ответа Prowlarr ($base)")
                         val list = arr.mapNotNull { el ->
-                            val o = el.jsonObject
-                            if (o["protocol"]?.jsonPrimitive?.content != "torrent") return@mapNotNull null
-                            val title = o["title"]?.jsonPrimitive?.content ?: return@mapNotNull null
-                            val dl = o["downloadUrl"]?.jsonPrimitive?.content?.takeIf { it != "null" }.orEmpty()
-                            val magnet = o["magnetUrl"]?.jsonPrimitive?.content?.takeIf { it != "null" }.orEmpty().ifBlank { dl }
-                            val sizeBytes = o["size"]?.jsonPrimitive?.longOrNull ?: 0L
-                            val hash = title.hashCode().toUInt().toString(16)
+                            val o = el.asObjectOrNull() ?: return@mapNotNull null
+                            if (o["protocol"].asStringOrNull() != "torrent") return@mapNotNull null
+                            val title = o["title"].asStringOrNull() ?: return@mapNotNull null
+                            val dl = o["downloadUrl"].asStringOrNull().orEmpty()
+                            val magnet = o["magnetUrl"].asStringOrNull()?.takeIf { it.isNotBlank() } ?: dl
+                            if (magnet.isBlank() && dl.isBlank()) return@mapNotNull null
+                            val sizeBytes = o["size"].asLongOrNull() ?: 0L
+                            val tracker = o["indexer"].asStringOrNull().orEmpty()
+                            val hash = extractOrComputeHash(magnet, dl, title, sizeBytes, tracker)
                             TorrentResult(
                                 title = title,
-                                tracker = o["indexer"]?.jsonPrimitive?.content.orEmpty(),
+                                tracker = tracker,
                                 sizeBytes = sizeBytes,
                                 sizeFormatted = TorrentTitleParser.formatBytes(sizeBytes),
-                                seeders = o["seeders"]?.jsonPrimitive?.intOrNull ?: 0,
-                                peers = o["leechers"]?.jsonPrimitive?.intOrNull ?: 0,
+                                seeders = o["seeders"].asIntOrNull() ?: 0,
+                                peers = o["leechers"].asIntOrNull() ?: 0,
                                 magnetUri = magnet,
                                 link = dl,
-                                publishDateText = o["publishDate"]?.jsonPrimitive?.content?.take(10).orEmpty(),
+                                publishDateText = o["publishDate"].asStringOrNull()?.take(10).orEmpty(),
                                 hash = hash,
                                 viewed = hash in viewedHashes,
                                 parsed = TorrentTitleParser.parse(title)
@@ -213,7 +213,7 @@ class TorrentParserClient(
         settings: AppSettings,
         viewedHashes: Set<String>
     ): SearchOutcome = coroutineScope {
-        val base = settings.activeTorrServerUrl
+        val base = normalizeBaseUrl(settings.activeTorrServerUrl)
         if (base.isBlank()) {
             return@coroutineScope SearchOutcome.Error("Укажите URL TorrServer в настройках")
         }
@@ -227,7 +227,7 @@ class TorrentParserClient(
         val outcomes = paths.map { path ->
             async(Dispatchers.IO) {
                 val qEnc = URLEncoder.encode(query.trim(), "UTF-8")
-                val url = "${normalizeUrl(base)}$path?query=$qEnc"
+                val url = "$base$path?query=$qEnc"
                 runCatching {
                     val builder = Request.Builder().url(url).get()
                     TorrServerClient.applyAuthHeader(builder, settings)
@@ -236,26 +236,29 @@ class TorrentParserClient(
                             return@async SearchOutcome.Error("TorrServer ошибка HTTP ${resp.code}")
                         }
                         val body = resp.body?.string() ?: return@async SearchOutcome.Error("Пустой ответ")
-                        val arr = json.parseToJsonElement(body).jsonArray
+                        val arr = json.parseToJsonElement(body).asArrayOrNull()
+                            ?: return@async SearchOutcome.Error("Неверный формат ответа TorrServer")
                         val list = arr.mapNotNull { el ->
-                            val o = el.jsonObject
-                            val title = o["Title"]?.jsonPrimitive?.content ?: return@mapNotNull null
-                            val sizeStr = o["Size"]?.jsonPrimitive?.content.orEmpty()
+                            val o = el.asObjectOrNull() ?: return@mapNotNull null
+                            val title = o["Title"].asStringOrNull() ?: return@mapNotNull null
+                            val sizeStr = o["Size"].asStringOrNull().orEmpty()
                             val sizeBytes = TorrentTitleParser.parseSizeToBytes(sizeStr)
-                            val link = o["Link"]?.jsonPrimitive?.content.orEmpty()
-                            val magnet = o["Magnet"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+                            val link = o["Link"].asStringOrNull().orEmpty()
+                            val magnet = o["Magnet"].asStringOrNull()?.takeIf { it.isNotBlank() }
                                 ?: if (link.startsWith("magnet:", ignoreCase = true)) link else ""
-                            val hash = title.hashCode().toUInt().toString(16)
+                            if (magnet.isBlank() && link.isBlank()) return@mapNotNull null
+                            val tracker = o["Tracker"].asStringOrNull().orEmpty()
+                            val hash = extractOrComputeHash(magnet, link, title, sizeBytes, tracker)
                             TorrentResult(
                                 title = title,
-                                tracker = o["Tracker"]?.jsonPrimitive?.content.orEmpty(),
+                                tracker = tracker,
                                 sizeBytes = sizeBytes,
                                 sizeFormatted = sizeStr.ifBlank { TorrentTitleParser.formatBytes(sizeBytes) },
-                                seeders = o["Seed"]?.jsonPrimitive?.intOrNull ?: 0,
-                                peers = o["Peer"]?.jsonPrimitive?.intOrNull ?: 0,
+                                seeders = o["Seed"].asIntOrNull() ?: 0,
+                                peers = o["Peer"].asIntOrNull() ?: 0,
                                 magnetUri = magnet,
                                 link = link,
-                                publishDateText = o["CreateDate"]?.jsonPrimitive?.content?.take(10).orEmpty(),
+                                publishDateText = o["CreateDate"].asStringOrNull()?.take(10).orEmpty(),
                                 hash = hash,
                                 viewed = hash in viewedHashes,
                                 parsed = TorrentTitleParser.parse(title)
@@ -272,6 +275,20 @@ class TorrentParserClient(
         mergeOutcomes(outcomes)
     }
 
+    private fun extractOrComputeHash(
+        magnet: String,
+        link: String,
+        title: String,
+        sizeBytes: Long,
+        tracker: String
+    ): String {
+        val btih = Regex("""btih:([a-fA-F0-9]{40}|[A-Za-z2-7]{32})""").find(magnet)?.groupValues?.get(1)
+        if (!btih.isNullOrBlank()) return btih.lowercase()
+        val raw = "$title|$sizeBytes|$tracker|${link.ifBlank { magnet }}"
+        val digest = MessageDigest.getInstance("SHA-1").digest(raw.toByteArray(Charsets.UTF_8))
+        return digest.take(10).joinToString("") { "%02x".format(it) }
+    }
+
     private fun mergeOutcomes(outcomes: List<SearchOutcome>): SearchOutcome {
         val successes = outcomes.filterIsInstance<SearchOutcome.Success>()
         if (successes.isEmpty()) {
@@ -280,7 +297,7 @@ class TorrentParserClient(
             return SearchOutcome.Error(firstErr)
         }
         val merged = successes.flatMap { it.results }
-            .distinctBy { it.magnetUri.ifBlank { "${it.hash}_${it.sizeBytes}_${it.tracker}" } }
+            .distinctBy { it.hash }
         return SearchOutcome.Success(merged)
     }
 
@@ -295,10 +312,5 @@ class TorrentParserClient(
             one.takeIf { it.first.isNotBlank() },
             two.takeIf { it.first.isNotBlank() }
         )
-    }
-
-    private fun normalizeUrl(raw: String): String {
-        val trimmed = raw.trim().trimEnd('/')
-        return if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) trimmed else "http://$trimmed"
     }
 }

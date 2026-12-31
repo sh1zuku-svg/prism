@@ -273,6 +273,8 @@ fun PagedListScreen(
     var loading by remember { mutableStateOf(true) }
     val scope = rememberCoroutineScope()
 
+    val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+
     suspend fun loadPage(targetPage: Int) {
         val result = when {
             path == "releases" -> container.cubApi.loadReleases(targetPage)
@@ -286,6 +288,20 @@ fun PagedListScreen(
     }
 
     LaunchedEffect(path) { loadPage(1) }
+
+    val shouldLoadMore by remember {
+        androidx.compose.runtime.derivedStateOf {
+            val lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            !loading && items.isNotEmpty() && page < totalPages && lastVisible >= items.lastIndex - 4
+        }
+    }
+
+    LaunchedEffect(shouldLoadMore) {
+        if (shouldLoadMore) {
+            loading = true
+            loadPage(page + 1)
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -305,6 +321,7 @@ fun PagedListScreen(
             Box(Modifier.padding(padding)) { EmptyOrErrorState("Список пуст") }
         } else {
             LazyVerticalGrid(
+                state = gridState,
                 columns = GridCells.Adaptive(minSize = 112.dp),
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -313,13 +330,7 @@ fun PagedListScreen(
                     .fillMaxSize()
                     .padding(padding)
             ) {
-                itemsIndexed(items, key = { _, it -> it.uniqueKey }) { index, item ->
-                    if (index >= items.lastIndex - 4 && page < totalPages && !loading) {
-                        LaunchedEffect(page) {
-                            loading = true
-                            loadPage(page + 1)
-                        }
-                    }
+                itemsIndexed(items, key = { _, it -> it.uniqueKey }) { _, item ->
                     PosterMediaCard(
                         item = item,
                         settings = settings,

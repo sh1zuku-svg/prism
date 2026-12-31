@@ -36,10 +36,10 @@ object LampaRoutes {
     fun category(cat: String): String = "category/${Uri.encode(cat)}"
 
     fun collectionItems(id: String, title: String): String =
-        "collection/${Uri.encode(id)}/${Uri.encode(title)}"
+        "collection/${Uri.encode(id)}/${Uri.encode(title.ifBlank { "Подборка" })}"
 
     fun list(source: String, path: String, title: String, mediaType: MediaType): String =
-        "list/${Uri.encode(source)}/${Uri.encode(path)}/${Uri.encode(title)}/${mediaType.apiValue}"
+        "list/${Uri.encode(source.ifBlank { "tmdb" })}/${Uri.encode(path)}/${Uri.encode(title.ifBlank { "Список" })}/${mediaType.apiValue}"
 
     fun detail(mediaType: MediaType, id: Int): String =
         "detail/${mediaType.apiValue}/$id"
@@ -62,6 +62,9 @@ object LampaRoutes {
         mediaType: MediaType = MediaType.MOVIE,
         season: Int = 0,
         episode: Int = 0
-    ): String =
-        "player/${Uri.encode(streamUrl)}/${Uri.encode(title.ifBlank { "Видео" })}/$cardId/${mediaType.apiValue}/$season/$episode"
+    ): String? {
+        val trimmed = streamUrl.trim()
+        if (trimmed.isBlank()) return null
+        return "player/${Uri.encode(trimmed)}/${Uri.encode(title.ifBlank { "Видео" })}/$cardId/${mediaType.apiValue}/$season/$episode"
+    }
 }

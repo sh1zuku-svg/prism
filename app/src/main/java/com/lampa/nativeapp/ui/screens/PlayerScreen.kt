@@ -1,5 +1,6 @@
 package com.lampa.nativeapp.ui.screens
 
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.util.Base64
@@ -16,30 +17,32 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.Forward10
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -47,24 +50,30 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -76,6 +85,10 @@ import com.lampa.nativeapp.AppContainer
 import com.lampa.nativeapp.data.model.AppSettings
 import com.lampa.nativeapp.data.model.MediaType
 import com.lampa.nativeapp.data.model.ResumeMode
+import com.lampa.nativeapp.ui.components.LoadingCenter
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -92,8 +105,32 @@ fun PlayerScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    val settings by container.settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
-    val scope = rememberCoroutineScope()
+    val view = LocalView.current
+
+    val loadedSettings by produceState<AppSettings?>(initialValue = null, streamUrl) {
+        value = container.settingsRepository.currentSettings()
+    }
+
+    // Keep screen awake & enable immersive fullscreen while in player
+    DisposableEffect(view) {
+        view.keepScreenOn = true
+        val window = (view.context as? Activity)?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller?.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose {
+            view.keepScreenOn = false
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    val settings = loadedSettings
+    if (settings == null) {
+        Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+            LoadingCenter("Подготовка плеера...")
+        }
+        return
+    }
 
     var showControls by remember { mutableStateOf(true) }
     var isPlaying by remember { mutableStateOf(true) }
@@ -101,13 +138,15 @@ fun PlayerScreen(
     var durationMs by remember { mutableLongStateOf(0L) }
     var resizeMode by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
     var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
+    var playerError by remember { mutableStateOf<String?>(null) }
 
     var showSpeedMenu by remember { mutableStateOf(false) }
     var showAudioDialog by remember { mutableStateOf(false) }
     var showSubtitleDialog by remember { mutableStateOf(false) }
     var resumePromptPosMs by remember { mutableStateOf<Long?>(null) }
+    var externalPlayerError by remember { mutableStateOf(false) }
 
-    val exoPlayer = remember(streamUrl) {
+    val exoPlayer = remember(streamUrl, settings.torrserverAuthEnabled, settings.torrserverLogin, settings.torrserverPassword) {
         val headers = buildMap {
             if (settings.torrserverAuthEnabled && settings.torrserverLogin.isNotBlank()) {
                 val raw = "${settings.torrserverLogin}:${settings.torrserverPassword}"
@@ -118,8 +157,13 @@ fun PlayerScreen(
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setDefaultRequestProperties(headers)
+        val audioAttrs = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
         ExoPlayer.Builder(context)
             .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
+            .setAudioAttributes(audioAttrs, true)
             .build().apply {
                 setMediaItem(MediaItem.fromUri(streamUrl))
                 prepare()
@@ -127,7 +171,31 @@ fun PlayerScreen(
             }
     }
 
-    LaunchedEffect(cardId, season, episode) {
+    DisposableEffect(exoPlayer) {
+        val listener = object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                playerError = error.localizedMessage ?: "Ошибка воспроизведения (${error.errorCodeName})"
+            }
+
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+            }
+        }
+        exoPlayer.addListener(listener)
+        onDispose {
+            exoPlayer.removeListener(listener)
+            val finalPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val finalDur = exoPlayer.duration.coerceAtLeast(0L)
+            if (cardId > 0 && finalDur > 0L) {
+                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                    container.repository.saveTimeline(cardId, mediaType, season, episode, finalPos, finalDur)
+                }
+            }
+            exoPlayer.release()
+        }
+    }
+
+    LaunchedEffect(cardId, season, episode, settings.resumeMode) {
         if (cardId > 0) {
             val key = container.repository.timelineKey(cardId, mediaType, season, episode)
             val saved = container.repository.getTimeline(key)
@@ -142,30 +210,29 @@ fun PlayerScreen(
     }
 
     LaunchedEffect(exoPlayer) {
+        var tick = 0
         while (true) {
             isPlaying = exoPlayer.isPlaying
             positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
             durationMs = exoPlayer.duration.coerceAtLeast(0L)
-            if (cardId > 0 && durationMs > 0L) {
+            tick++
+            if (tick % 5 == 0 && cardId > 0 && durationMs > 0L) {
                 container.repository.saveTimeline(cardId, mediaType, season, episode, positionMs, durationMs)
             }
             delay(1000L)
         }
     }
 
-    DisposableEffect(exoPlayer) {
-        onDispose {
-            if (cardId > 0 && exoPlayer.duration > 0L) {
-                scope.launch {
-                    container.repository.saveTimeline(
-                        cardId, mediaType, season, episode,
-                        exoPlayer.currentPosition.coerceAtLeast(0L),
-                        exoPlayer.duration.coerceAtLeast(0L)
-                    )
-                }
+    fun openExternalPlayer() {
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(Uri.parse(streamUrl), "video/*")
+            if (settings.externalPlayerPackage.isNotBlank()) {
+                setPackage(settings.externalPlayerPackage)
             }
-            exoPlayer.release()
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
+        runCatching { context.startActivity(intent) }
+            .onFailure { externalPlayerError = true }
     }
 
     Box(
@@ -188,12 +255,12 @@ fun PlayerScreen(
                     )
                 }
             },
-            update = { view -> view.resizeMode = resizeMode },
+            update = { pv -> pv.resizeMode = resizeMode },
             modifier = Modifier.fillMaxSize()
         )
 
         AnimatedVisibility(
-            visible = showControls,
+            visible = showControls || playerError != null,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize()
@@ -201,7 +268,9 @@ fun PlayerScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.45f))
+                    .background(Color.Black.copy(alpha = 0.48f))
+                    .systemBarsPadding()
+                    .displayCutoutPadding()
                     .padding(16.dp)
             ) {
                 // Top Bar
@@ -260,47 +329,62 @@ fun PlayerScreen(
                         }) {
                             Icon(Icons.Rounded.AspectRatio, contentDescription = "Масштаб", tint = Color.White)
                         }
-                        IconButton(onClick = {
-                            val intent = Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(Uri.parse(streamUrl), "video/*")
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            runCatching { context.startActivity(intent) }
-                        }) {
-                            Icon(Icons.Rounded.OpenInNew, contentDescription = "Внешний плеер", tint = Color.White)
+                        IconButton(onClick = { openExternalPlayer() }) {
+                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Внешний плеер", tint = Color.White)
                         }
                     }
                 }
 
-                // Center Play/Pause + Rewind
-                Row(
-                    modifier = Modifier.align(Alignment.Center),
-                    horizontalArrangement = Arrangement.spacedBy(28.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val stepMs = settings.rewindSeconds * 1000L
-                    IconButton(onClick = { exoPlayer.seekTo((exoPlayer.currentPosition - stepMs).coerceAtLeast(0L)) }) {
-                        Icon(Icons.Rounded.Replay10, contentDescription = "Назад", tint = Color.White, modifier = Modifier.size(38.dp))
-                    }
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(64.dp)
+                // Error overlay or Center Play/Pause
+                val err = playerError
+                if (err != null) {
+                    Column(
+                        modifier = Modifier.align(Alignment.Center),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        IconButton(
-                            onClick = { if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() },
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            Icon(
-                                if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = "Play/Pause",
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(36.dp)
-                            )
+                        Text(err, color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(onClick = {
+                                playerError = null
+                                exoPlayer.prepare()
+                                exoPlayer.play()
+                            }) { Text("Повторить") }
+                            OutlinedButton(onClick = { openExternalPlayer() }) {
+                                Text("Открыть во внешнем")
+                            }
                         }
                     }
-                    IconButton(onClick = { exoPlayer.seekTo(exoPlayer.currentPosition + stepMs) }) {
-                        Icon(Icons.Rounded.Forward10, contentDescription = "Вперёд", tint = Color.White, modifier = Modifier.size(38.dp))
+                } else {
+                    Row(
+                        modifier = Modifier.align(Alignment.Center),
+                        horizontalArrangement = Arrangement.spacedBy(28.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val stepMs = settings.rewindSeconds * 1000L
+                        IconButton(onClick = { exoPlayer.seekTo((exoPlayer.currentPosition - stepMs).coerceAtLeast(0L)) }) {
+                            Icon(Icons.Rounded.Replay10, contentDescription = "Назад", tint = Color.White, modifier = Modifier.size(38.dp))
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(64.dp)
+                        ) {
+                            IconButton(
+                                onClick = { if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() },
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                Icon(
+                                    if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = "Play/Pause",
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(36.dp)
+                                )
+                            }
+                        }
+                        IconButton(onClick = { exoPlayer.seekTo(exoPlayer.currentPosition + stepMs) }) {
+                            Icon(Icons.Rounded.Forward10, contentDescription = "Вперёд", tint = Color.White, modifier = Modifier.size(38.dp))
+                        }
                     }
                 }
 
@@ -343,6 +427,15 @@ fun PlayerScreen(
             dismissButton = {
                 TextButton(onClick = { resumePromptPosMs = null }) { Text("С начала") }
             }
+        )
+    }
+
+    if (externalPlayerError) {
+        AlertDialog(
+            onDismissRequest = { externalPlayerError = false },
+            title = { Text("Внешний плеер не найден") },
+            text = { Text("Установите VLC, MX Player или Nova Video Player, либо очистите пакет плеера в настройках.") },
+            confirmButton = { TextButton(onClick = { externalPlayerError = false }) { Text("ОК") } }
         )
     }
 

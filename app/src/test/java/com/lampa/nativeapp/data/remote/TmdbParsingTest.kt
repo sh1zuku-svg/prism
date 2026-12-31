@@ -5,6 +5,7 @@ import com.lampa.nativeapp.data.model.MediaType
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -48,5 +49,40 @@ class TmdbParsingTest {
         assertEquals(1, items.first().id)
         assertEquals("Released Movie", items.first().title)
         assertTrue(items.first().voteAverage > 7.0)
+    }
+
+    @Test
+    fun `null name field does not misclassify movie as TV and JsonNull fields do not crash`() {
+        val payload = """
+            {
+              "results": [
+                {
+                  "id": 42,
+                  "title": "Movie With Nulls",
+                  "name": null,
+                  "first_air_date": null,
+                  "overview": null,
+                  "genre_ids": null,
+                  "poster_path": null,
+                  "vote_average": 8.2
+                }
+              ]
+            }
+        """.trimIndent()
+        val obj = json.parseToJsonElement(payload).jsonObject
+        val items = TmdbApi.parseResultsStatic(obj, MediaType.MOVIE, AppSettings())
+        assertEquals(1, items.size)
+        assertEquals(MediaType.MOVIE, items.first().mediaType)
+        assertEquals("", items.first().overview)
+        assertNull(items.first().posterPath)
+    }
+
+    @Test
+    fun `json helpers safely handle JsonNull and escaping`() {
+        val obj = json.parseToJsonElement("""{"a": null, "b": "hello", "arr": null}""").jsonObject
+        assertNull(obj["a"].asStringOrNull())
+        assertNull(obj["arr"].asArrayOrNull())
+        assertEquals("hello", obj["b"].asStringOrNull())
+        assertEquals("line1\\nline2\\\"quote\\\"", "line1\nline2\"quote\"".escapeJson())
     }
 }
