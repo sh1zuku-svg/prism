@@ -1,0 +1,472 @@
+package com.lampa.nativeapp.ui.screens
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.lampa.nativeapp.AppContainer
+import com.lampa.nativeapp.data.model.AppSettings
+import com.lampa.nativeapp.data.model.MediaItem
+import com.lampa.nativeapp.data.model.MediaType
+import com.lampa.nativeapp.data.model.TorrServerFileStat
+import com.lampa.nativeapp.data.model.TorrServerTorrent
+import com.lampa.nativeapp.data.model.TorrentFilterState
+import com.lampa.nativeapp.data.model.TorrentResult
+import com.lampa.nativeapp.data.model.TorrentSort
+import com.lampa.nativeapp.data.remote.TmdbApi
+import com.lampa.nativeapp.data.remote.TorrentParserClient
+import com.lampa.nativeapp.data.remote.TorrentTitleParser
+import com.lampa.nativeapp.ui.components.EmptyOrErrorState
+import com.lampa.nativeapp.ui.components.LoadingCenter
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun TorrentsScreen(
+    mediaType: MediaType,
+    cardId: Int,
+    title: String,
+    originalTitle: String,
+    year: String,
+    container: AppContainer,
+    onBack: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onPlayStream: (streamUrl: String, playTitle: String, cardId: Int, mediaType: MediaType, season: Int, episode: Int) -> Unit
+) {
+    val context = LocalContext.current
+    val settings by container.settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
+    val scope = rememberCoroutineScope()
+
+    var searchQuery by remember { mutableStateOf(title.trim().ifBlank { originalTitle.trim() }) }
+    var rawResults by remember { mutableStateOf<List<TorrentResult>>(emptyList()) }
+    var filterState by remember { mutableStateOf(TorrentFilterState()) }
+    var loading by remember { mutableStateOf(true) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var sortMenuOpen by remember { mutableStateOf(false) }
+
+    var addingTorrent by remember { mutableStateOf(false) }
+    var activeTorrTorrent by remember { mutableStateOf<TorrServerTorrent?>(null) }
+    var torrError by remember { mutableStateOf<String?>(null) }
+
+    val movieItem = remember(cardId, title, originalTitle, year, mediaType) {
+        if (cardId > 0) MediaItem(
+            id = cardId,
+            title = title.trim(),
+            originalTitle = originalTitle.trim(),
+            releaseDate = year.trim(),
+            mediaType = mediaType
+        ) else null
+    }
+
+    suspend fun runSearch(q: String) {
+        loading = true
+        errorMessage = null
+        when (val outcome = container.torrentParser.search(q, movieItem)) {
+            is TorrentParserClient.SearchOutcome.Success -> {
+                rawResults = outcome.results
+            }
+            is TorrentParserClient.SearchOutcome.Error -> {
+                rawResults = emptyList()
+                errorMessage = outcome.message
+            }
+        }
+        loading = false
+    }
+
+    LaunchedEffect(Unit) {
+        runSearch(searchQuery)
+    }
+
+    val filtered = remember(rawResults, filterState) {
+        rawResults.filter { t ->
+            if (filterState.quality.isNotEmpty() && t.parsed.quality !in filterState.quality) return@filter false
+            if (filterState.hdr == true && !t.parsed.hdr) return@filter false
+            if (filterState.dolbyVision != null && t.parsed.dolbyVision.isBlank()) return@filter false
+            if (filterState.subtitles == true && !t.parsed.hasSubtitles) return@filter false
+            if (filterState.is3d == true && !t.parsed.is3d) return@filter false
+            if (filterState.voices.isNotEmpty() && filterState.voices.none { it in t.parsed.voices }) return@filter false
+            if (filterState.trackers.isNotEmpty() && t.tracker !in filterState.trackers) return@filter false
+            true
+        }.let { list ->
+            when (filterState.sort) {
+                TorrentSort.POPULAR -> list.sortedByDescending { it.seeders * 2 + (if (it.parsed.quality == "4k") 15 else 0) }
+                TorrentSort.SEEDERS -> list.sortedByDescending { it.seeders }
+                TorrentSort.SIZE -> list.sortedByDescending { it.sizeBytes }
+                TorrentSort.NAME -> list.sortedBy { it.title }
+                TorrentSort.TRACKER -> list.sortedBy { it.tracker }
+                TorrentSort.DATE -> list.sortedByDescending { it.publishDateText }
+                TorrentSort.VIEWED -> list.sortedByDescending { it.viewed }
+            }
+        }
+    }
+
+    val availableVoices = remember(rawResults) {
+        rawResults.flatMap { it.parsed.voices }.distinct().take(10)
+    }
+
+    fun launchExternalUri(uriString: String) {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uriString)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
+    }
+
+    fun handleTorrentSelect(torrent: TorrentResult) {
+        scope.launch { container.repository.markTorrentViewed(torrent.hash) }
+        val magnetOrLink = torrent.magnetUri.ifBlank { torrent.link }
+        if (settings.useExternalTorrServeApp || settings.activeTorrServerUrl.isBlank()) {
+            launchExternalUri(magnetOrLink)
+            return
+        }
+        scope.launch {
+            addingTorrent = true
+            torrError = null
+            val res = container.torrServer.addAndWaitForFiles(
+                title = torrent.title,
+                magnetOrLink = magnetOrLink,
+                posterUrl = TmdbApi.imageUrl(movieItem?.posterPath, "w300", settings),
+                movie = movieItem
+            )
+            addingTorrent = false
+            res.onSuccess { activeTorrTorrent = it }
+                .onFailure { torrError = it.localizedMessage ?: "Ошибка TorrServer" }
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Торренты", maxLines = 1) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
+                    }
+                },
+                actions = {
+                    Box {
+                        IconButton(onClick = { sortMenuOpen = true }) {
+                            Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = "Сортировка")
+                        }
+                        DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
+                            TorrentSort.entries.forEach { s ->
+                                DropdownMenuItem(
+                                    text = { Text(s.label) },
+                                    onClick = {
+                                        filterState = filterState.copy(sort = s)
+                                        sortMenuOpen = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(Icons.Rounded.Settings, contentDescription = "Настройки")
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Уточнить запрос...") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = { scope.launch { runSearch(searchQuery) } }) {
+                    Icon(Icons.Rounded.Search, contentDescription = "Искать")
+                }
+            }
+
+            // Quality & attribute filter chips
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf("4k", "1080p", "720p").forEach { q ->
+                    item("q_$q") {
+                        val sel = q in filterState.quality
+                        FilterChip(
+                            selected = sel,
+                            onClick = {
+                                val next = if (sel) filterState.quality - q else filterState.quality + q
+                                filterState = filterState.copy(quality = next)
+                            },
+                            label = { Text(q.uppercase()) }
+                        )
+                    }
+                }
+                item("hdr") {
+                    FilterChip(
+                        selected = filterState.hdr == true,
+                        onClick = { filterState = filterState.copy(hdr = if (filterState.hdr == true) null else true) },
+                        label = { Text("HDR") }
+                    )
+                }
+                item("dv") {
+                    FilterChip(
+                        selected = filterState.dolbyVision != null,
+                        onClick = { filterState = filterState.copy(dolbyVision = if (filterState.dolbyVision != null) null else "DV") },
+                        label = { Text("Dolby Vision") }
+                    )
+                }
+                item("subs") {
+                    FilterChip(
+                        selected = filterState.subtitles == true,
+                        onClick = { filterState = filterState.copy(subtitles = if (filterState.subtitles == true) null else true) },
+                        label = { Text("Субтитры") }
+                    )
+                }
+                items(availableVoices, key = { "v_$it" }) { voice ->
+                    val sel = voice in filterState.voices
+                    FilterChip(
+                        selected = sel,
+                        onClick = {
+                            val next = if (sel) filterState.voices - voice else filterState.voices + voice
+                            filterState = filterState.copy(voices = next)
+                        },
+                        label = { Text(voice) }
+                    )
+                }
+            }
+
+            when {
+                loading -> LoadingCenter("Ищем раздачи...")
+                errorMessage != null -> EmptyOrErrorState(
+                    title = "Не удалось получить торренты",
+                    subtitle = errorMessage.orEmpty(),
+                    isError = true,
+                    onRetry = onOpenSettings
+                )
+                filtered.isEmpty() -> EmptyOrErrorState("Раздачи не найдены")
+                else -> LazyColumn(
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    items(filtered, key = { it.hash + it.tracker + it.sizeBytes }) { torrent ->
+                        Card(
+                            onClick = { handleTorrentSelect(torrent) },
+                            shape = RoundedCornerShape(18.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Text(
+                                        text = torrent.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (torrent.viewed) {
+                                        Icon(
+                                            Icons.Rounded.CheckCircle,
+                                            contentDescription = "Просмотрено",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier
+                                                .padding(start = 6.dp)
+                                                .size(18.dp)
+                                        )
+                                    }
+                                }
+
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    if (torrent.parsed.quality.isNotBlank()) {
+                                        TorrentBadge(torrent.parsed.quality.uppercase(), highlight = true)
+                                    }
+                                    if (torrent.parsed.hdr) TorrentBadge("HDR")
+                                    if (torrent.parsed.dolbyVision.isNotBlank()) TorrentBadge("DV")
+                                    TorrentBadge(torrent.sizeFormatted)
+                                    TorrentBadge("▲ ${torrent.seeders} / ▼ ${torrent.peers}")
+                                    if (torrent.tracker.isNotBlank()) TorrentBadge(torrent.tracker)
+                                    torrent.parsed.voices.take(2).forEach { TorrentBadge(it) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (addingTorrent) {
+        AlertDialog(
+            onDismissRequest = { addingTorrent = false },
+            title = { Text("TorrServer") },
+            text = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                    Text("Получаем список файлов торрента...")
+                }
+            },
+            confirmButton = {}
+        )
+    }
+
+    if (torrError != null) {
+        AlertDialog(
+            onDismissRequest = { torrError = null },
+            title = { Text("Ошибка TorrServer") },
+            text = { Text(torrError.orEmpty()) },
+            confirmButton = {
+                TextButton(onClick = { torrError = null }) { Text("ОК") }
+            }
+        )
+    }
+
+    activeTorrTorrent?.let { torr ->
+        ModalBottomSheet(onDismissRequest = { activeTorrTorrent = null }) {
+            Column(modifier = Modifier.padding(bottom = 24.dp)) {
+                Text(
+                    torr.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                )
+                torr.files.forEach { file ->
+                    ListItem(
+                        headlineContent = { Text(file.displayTitle, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = { Text(TorrentTitleParser.formatBytes(file.lengthBytes)) },
+                        leadingContent = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
+                        trailingContent = {
+                            if (file.viewed) {
+                                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            }
+                        },
+                        modifier = Modifier.clickable {
+                            val selectedHash = torr.hash
+                            activeTorrTorrent = null
+                            scope.launch {
+                                container.torrServer.markViewed(selectedHash, file.id)
+                                container.torrServer.preload(selectedHash, file.id)
+                                val streamUrl = container.torrServer.buildStreamUrl(selectedHash, file)
+                                if (settings.useExternalPlayer) {
+                                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                                        setDataAndType(Uri.parse(streamUrl), "video/*")
+                                        if (settings.externalPlayerPackage.isNotBlank()) {
+                                            setPackage(settings.externalPlayerPackage)
+                                        }
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    runCatching { context.startActivity(intent) }
+                                } else {
+                                    onPlayStream(
+                                        streamUrl,
+                                        file.displayTitle,
+                                        cardId,
+                                        mediaType,
+                                        file.season ?: 0,
+                                        file.episode ?: 0
+                                    )
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TorrentBadge(text: String, highlight: Boolean = false) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = if (highlight) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (highlight) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+        )
+    }
+}

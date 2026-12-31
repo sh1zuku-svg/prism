@@ -1,0 +1,952 @@
+package com.lampa.nativeapp.ui.screens
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.AddReaction
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.SubcomposeAsyncImage
+import com.lampa.nativeapp.AppContainer
+import com.lampa.nativeapp.data.model.AppSettings
+import com.lampa.nativeapp.data.model.BookmarkType
+import com.lampa.nativeapp.data.model.CommentItem
+import com.lampa.nativeapp.data.model.ContentRow
+import com.lampa.nativeapp.data.model.EpisodeInfo
+import com.lampa.nativeapp.data.model.MediaDetail
+import com.lampa.nativeapp.data.model.MediaType
+import com.lampa.nativeapp.data.model.PersonDetail
+import com.lampa.nativeapp.data.model.ReactionItem
+import com.lampa.nativeapp.data.remote.TmdbApi
+import com.lampa.nativeapp.ui.components.EmptyOrErrorState
+import com.lampa.nativeapp.ui.components.LoadingCenter
+import com.lampa.nativeapp.ui.components.MediaCarouselRow
+import com.lampa.nativeapp.ui.components.SectionHeader
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import java.util.Locale
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun DetailScreen(
+    mediaType: MediaType,
+    id: Int,
+    container: AppContainer,
+    onBack: () -> Unit,
+    onOpenDetail: (MediaType, Int) -> Unit,
+    onOpenPerson: (Int) -> Unit,
+    onOpenTorrents: (MediaType, Int, String, String, String) -> Unit
+) {
+    val context = LocalContext.current
+    val settings by container.settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
+    val account by container.settingsRepository.accountFlow.collectAsState(initial = com.lampa.nativeapp.data.model.CubAccount())
+    val activeBookmarks by container.repository.observeCardBookmarkTypes(id).collectAsState(initial = emptySet())
+    val timelines by container.repository.observeTimelinesForCard(id).collectAsState(initial = emptyList())
+    val pluginActions by container.pluginBridge.cardActions.collectAsState()
+    val scope = rememberCoroutineScope()
+
+    var detail by remember { mutableStateOf<MediaDetail?>(null) }
+    var reactions by remember { mutableStateOf<List<ReactionItem>>(emptyList()) }
+    var comments by remember { mutableStateOf<List<CommentItem>>(emptyList()) }
+    var episodes by remember { mutableStateOf<List<EpisodeInfo>>(emptyList()) }
+    var selectedSeason by remember { mutableIntStateOf(1) }
+    var loading by remember { mutableStateOf(true) }
+    var adultConfirmed by remember { mutableStateOf(false) }
+
+    var showBookmarksSheet by remember { mutableStateOf(false) }
+    var showReactionSheet by remember { mutableStateOf(false) }
+    var showTrailersSheet by remember { mutableStateOf(false) }
+    var commentDraft by remember { mutableStateOf("") }
+    var reactionMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(mediaType, id) {
+        loading = true
+        val dDeferred = scope.async { container.tmdbApi.loadMediaDetail(id, mediaType) }
+        val rDeferred = scope.async { container.cubApi.loadReactions(mediaType, id) }
+        val cDeferred = scope.async { container.cubApi.loadComments(mediaType, id) }
+
+        val loaded = dDeferred.await()
+        detail = loaded
+        reactions = rDeferred.await()
+        comments = cDeferred.await()
+        if (loaded != null) {
+            episodes = loaded.episodes
+            selectedSeason = loaded.seasons.firstOrNull()?.seasonNumber ?: 1
+            container.repository.updateTimetableFromDetail(loaded)
+            container.pluginBridge.dispatchCardOpened(
+                """{"id":${loaded.item.id},"title":"${loaded.item.title.replace("\"", "")}","name":${if (loaded.item.mediaType == MediaType.TV) "\"${loaded.item.title.replace("\"", "")}\"" else "null"}}"""
+            )
+        }
+        loading = false
+    }
+
+    if (loading) {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = {},
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
+                        }
+                    }
+                )
+            }
+        ) { p -> Box(Modifier.padding(p)) { LoadingCenter() } }
+        return
+    }
+
+    val d = detail
+    if (d == null) {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = {},
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
+                        }
+                    }
+                )
+            }
+        ) { p -> Box(Modifier.padding(p)) { EmptyOrErrorState("Карточка не найдена", isError = true) } }
+        return
+    }
+
+    if ((d.isAdultBlocked && !adultConfirmed) || d.isLgbtBlocked) {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text(d.item.title) },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
+                        }
+                    }
+                )
+            }
+        ) { p ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(p)
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(Icons.Rounded.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(48.dp))
+                    Text(
+                        if (d.isLgbtBlocked) "Контент скрыт фильтром" else "Контент 18+",
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                    if (!d.isLgbtBlocked) {
+                        Button(onClick = { adultConfirmed = true }) {
+                            Text("Подтвердить 18+ и показать")
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    val timelineMap = remember(timelines) {
+        timelines.associateBy { "${it.season}_${it.episode}" }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(d.item.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
+                )
+            )
+        }
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+            contentPadding = PaddingValues(bottom = 32.dp)
+        ) {
+            // Backdrop + Poster Header
+            item("header") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(240.dp)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                ) {
+                    val backdrop = TmdbApi.imageUrl(d.item.backdropPath ?: d.item.posterPath, "w1280", settings)
+                    if (backdrop.isNotBlank()) {
+                        SubcomposeAsyncImage(
+                            model = backdrop,
+                            contentDescription = d.item.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    0.0f to Color.Transparent,
+                                    1.0f to MaterialTheme.colorScheme.surface
+                                )
+                            )
+                    )
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        val poster = TmdbApi.imageUrl(d.item.posterPath, settings.posterSize, settings)
+                        SubcomposeAsyncImage(
+                            model = poster,
+                            contentDescription = d.item.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .width(104.dp)
+                                .aspectRatio(2f / 3f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(d.item.title, style = MaterialTheme.typography.headlineMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            if (d.item.originalTitle.isNotBlank() && d.item.originalTitle != d.item.title) {
+                                Text(
+                                    d.item.originalTitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (d.tagline.isNotBlank()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    d.tagline,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Metadata chips & ratings
+            item("meta") {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (d.item.voteAverage > 0.0) {
+                            SuggestionChip(
+                                onClick = {},
+                                icon = { Icon(Icons.Rounded.Star, contentDescription = null, tint = Color(0xFFFFC107), modifier = Modifier.size(16.dp)) },
+                                label = { Text("TMDB ${String.format(Locale.US, "%.1f", d.item.voteAverage)}") }
+                            )
+                        }
+                        if (d.item.year.isNotBlank()) {
+                            SuggestionChip(onClick = {}, label = { Text(d.item.year) })
+                        }
+                        if (d.runtime > 0) {
+                            SuggestionChip(onClick = {}, label = { Text("${d.runtime} мин") })
+                        }
+                        if (d.pgRating.isNotBlank()) {
+                            SuggestionChip(onClick = {}, label = { Text(d.pgRating) })
+                        }
+                        if (d.productionCountries.isNotEmpty()) {
+                            SuggestionChip(onClick = {}, label = { Text(d.productionCountries.take(2).joinToString(", ")) })
+                        }
+                    }
+
+                    if (d.genres.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            d.genres.joinToString(" • ") { it.name },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            // Action Buttons
+            item("actions") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                scope.launch { container.repository.addToHistory(d.item) }
+                                onOpenTorrents(
+                                    d.item.mediaType,
+                                    d.item.id,
+                                    d.item.title,
+                                    d.item.originalTitle,
+                                    d.item.year
+                                )
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Торренты")
+                        }
+
+                        if (d.trailers.isNotEmpty()) {
+                            FilledTonalButton(
+                                onClick = { showTrailersSheet = true },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Трейлер")
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        val hasAnyBookmark = activeBookmarks.any { it != BookmarkType.HISTORY }
+                        OutlinedButton(
+                            onClick = { showBookmarksSheet = true },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                if (hasAnyBookmark) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Закладки")
+                        }
+
+                        if (settings.showCardReactions) {
+                            OutlinedButton(
+                                onClick = { showReactionSheet = true },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.AddReaction, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Реакция")
+                            }
+                        }
+                    }
+
+                    // Registered JS Plugin Actions
+                    if (pluginActions.isNotEmpty()) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            pluginActions.forEach { act ->
+                                AssistChip(
+                                    onClick = {},
+                                    label = { Text(act.title) },
+                                    leadingIcon = { Icon(Icons.Rounded.Extension, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // CUB Reactions summary
+            if (settings.showCardReactions && reactions.isNotEmpty()) {
+                item("reactions_bar") {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(reactions, key = { it.type }) { r ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(reactionEmoji(r.type))
+                                    Text(reactionLabel(r.type), style = MaterialTheme.typography.labelMedium)
+                                    Text("${r.counter}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        }
+                    }
+                    reactionMessage?.let { msg ->
+                        Text(
+                            msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+
+            // Overview
+            if (d.item.overview.isNotBlank()) {
+                item("overview") {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                        Text("Описание", style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            d.item.overview,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f)
+                        )
+                    }
+                }
+            }
+
+            // TV Seasons & Episodes
+            if (d.item.mediaType == MediaType.TV && d.seasons.isNotEmpty()) {
+                item("seasons") {
+                    SectionHeader("Сезоны и серии")
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(d.seasons, key = { it.seasonNumber }) { s ->
+                            FilterChip(
+                                selected = selectedSeason == s.seasonNumber,
+                                onClick = {
+                                    selectedSeason = s.seasonNumber
+                                    scope.launch {
+                                        episodes = container.tmdbApi.loadSeasonEpisodes(d.item.id, s.seasonNumber)
+                                    }
+                                },
+                                label = { Text("Сезон ${s.seasonNumber}") }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+
+                items(episodes, key = { "ep_${it.seasonNumber}_${it.episodeNumber}" }) { ep ->
+                    val tl = timelineMap["${ep.seasonNumber}_${ep.episodeNumber}"]
+                    val pct = tl?.percent ?: 0
+                    val watched = pct >= 85
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 5.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(116.dp)
+                                    .aspectRatio(16f / 9f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            ) {
+                                val still = TmdbApi.imageUrl(ep.stillPath, "w300", settings)
+                                if (still.isNotBlank()) {
+                                    SubcomposeAsyncImage(
+                                        model = still,
+                                        contentDescription = ep.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                if (pct > 0) {
+                                    LinearProgressIndicator(
+                                        progress = { (pct / 100f).coerceIn(0f, 1f) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(3.dp)
+                                            .align(Alignment.BottomCenter)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "S${ep.seasonNumber}E${ep.episodeNumber} • ${ep.name}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (ep.airDate.isNotBlank()) {
+                                    Text(
+                                        if (ep.isUpcoming) "Скоро: ${ep.airDate}" else ep.airDate,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (ep.isUpcoming) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = {
+                                    scope.launch {
+                                        container.repository.toggleEpisodeWatched(d.item.id, ep.seasonNumber, ep.episodeNumber)
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    if (watched) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                    contentDescription = "Отметить просмотр",
+                                    tint = if (watched) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Cast & Directors
+            val people = (d.directors + d.cast).distinctBy { it.id }
+            if (people.isNotEmpty()) {
+                item("cast") {
+                    Spacer(Modifier.height(8.dp))
+                    SectionHeader("Актёры и создатели")
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(people, key = { "p_${it.id}" }) { p ->
+                            Column(
+                                modifier = Modifier
+                                    .width(88.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onOpenPerson(p.id) },
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                SubcomposeAsyncImage(
+                                    model = TmdbApi.imageUrl(p.profilePath, "w200", settings),
+                                    contentDescription = p.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(68.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(p.name, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                val role = p.job.ifBlank { p.character }
+                                if (role.isNotBlank()) {
+                                    Text(
+                                        role,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Collection / Recommendations / Similar
+            if (d.collectionItems.isNotEmpty()) {
+                item("collection") {
+                    Spacer(Modifier.height(10.dp))
+                    MediaCarouselRow(
+                        row = ContentRow("col", d.collectionTitle.ifBlank { "Коллекция" }, d.collectionItems, hasMore = false),
+                        settings = settings,
+                        onItemClick = { onOpenDetail(it.mediaType, it.id) }
+                    )
+                }
+            }
+            if (d.recommendations.isNotEmpty()) {
+                item("recommendations") {
+                    MediaCarouselRow(
+                        row = ContentRow("rec", "Рекомендации", d.recommendations, hasMore = false),
+                        settings = settings,
+                        onItemClick = { onOpenDetail(it.mediaType, it.id) }
+                    )
+                }
+            }
+            if (d.similar.isNotEmpty()) {
+                item("similar") {
+                    MediaCarouselRow(
+                        row = ContentRow("sim", "Похожие", d.similar, hasMore = false),
+                        settings = settings,
+                        onItemClick = { onOpenDetail(it.mediaType, it.id) }
+                    )
+                }
+            }
+
+            // CUB Comments
+            item("comments") {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    Text("Комментарии (${comments.size})", style = MaterialTheme.typography.titleLarge)
+                    Spacer(Modifier.height(8.dp))
+                    if (account.isLoggedIn) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = commentDraft,
+                                onValueChange = { commentDraft = it },
+                                placeholder = { Text("Оставить комментарий...") },
+                                modifier = Modifier.weight(1f),
+                                maxLines = 3
+                            )
+                            IconButton(
+                                onClick = {
+                                    val txt = commentDraft.trim()
+                                    if (txt.isNotBlank()) {
+                                        scope.launch {
+                                            val ok = container.cubApi.addComment(mediaType, id, txt)
+                                            if (ok) {
+                                                commentDraft = ""
+                                                comments = container.cubApi.loadComments(mediaType, id)
+                                            }
+                                        }
+                                    }
+                                }
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Отправить")
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
+                    if (comments.isEmpty()) {
+                        Text(
+                            "Комментариев пока нет",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        comments.forEach { c ->
+                            Card(
+                                shape = RoundedCornerShape(14.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp)
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(c.userName, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                                        Text(c.date, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(c.text, style = MaterialTheme.typography.bodyMedium)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showBookmarksSheet) {
+        ModalBottomSheet(onDismissRequest = { showBookmarksSheet = false }) {
+            Column(modifier = Modifier.padding(bottom = 24.dp)) {
+                Text(
+                    "Закладки и статус",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                )
+                BookmarkType.entries.filter { it != BookmarkType.HISTORY }.forEach { bType ->
+                    val checked = bType in activeBookmarks
+                    ListItem(
+                        headlineContent = { Text(bType.labelRu) },
+                        leadingContent = {
+                            Icon(
+                                if (checked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                contentDescription = null,
+                                tint = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
+                        modifier = Modifier.clickable {
+                            scope.launch { container.repository.toggleBookmark(bType, d.item) }
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    if (showReactionSheet) {
+        val types = listOf("fire", "nice", "think", "bore", "shit")
+        ModalBottomSheet(onDismissRequest = { showReactionSheet = false }) {
+            Column(modifier = Modifier.padding(bottom = 24.dp)) {
+                Text(
+                    "Оценить реакцией",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                )
+                types.forEach { rType ->
+                    ListItem(
+                        headlineContent = { Text("${reactionEmoji(rType)}  ${reactionLabel(rType)}") },
+                        modifier = Modifier.clickable {
+                            showReactionSheet = false
+                            scope.launch {
+                                val ok = container.cubApi.addReaction(mediaType, id, rType)
+                                if (ok) {
+                                    container.settingsRepository.markReactionVoted(d.item.uniqueKey, rType)
+                                    reactions = container.cubApi.loadReactions(mediaType, id)
+                                    reactionMessage = "Реакция отправлена"
+                                } else {
+                                    reactionMessage = "Вы уже оставляли реакцию"
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    if (showTrailersSheet) {
+        ModalBottomSheet(onDismissRequest = { showTrailersSheet = false }) {
+            Column(modifier = Modifier.padding(bottom = 24.dp)) {
+                Text(
+                    "Трейлеры",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                )
+                d.trailers.forEach { t ->
+                    ListItem(
+                        headlineContent = { Text(t.name) },
+                        supportingContent = { Text(t.type) },
+                        leadingContent = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
+                        modifier = Modifier.clickable {
+                            showTrailersSheet = false
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(t.youtubeUrl))
+                            runCatching { context.startActivity(intent) }
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PersonDetailScreen(
+    personId: Int,
+    container: AppContainer,
+    onBack: () -> Unit,
+    onOpenDetail: (MediaType, Int) -> Unit
+) {
+    val settings by container.settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
+    var person by remember { mutableStateOf<PersonDetail?>(null) }
+    var loading by remember { mutableStateOf(true) }
+
+    LaunchedEffect(personId) {
+        loading = true
+        person = container.tmdbApi.loadPersonDetail(personId)
+        loading = false
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(person?.name ?: "Персона") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        if (loading) {
+            Box(Modifier.padding(padding)) { LoadingCenter() }
+        } else {
+            val p = person
+            if (p == null) {
+                Box(Modifier.padding(padding)) { EmptyOrErrorState("Информация не найдена") }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(padding),
+                    contentPadding = PaddingValues(bottom = 24.dp)
+                ) {
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            SubcomposeAsyncImage(
+                                model = TmdbApi.imageUrl(p.profilePath, "w300", settings),
+                                contentDescription = p.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .width(110.dp)
+                                    .aspectRatio(2f / 3f)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(p.name, style = MaterialTheme.typography.headlineMedium)
+                                if (p.knownForDepartment.isNotBlank()) {
+                                    Text(p.knownForDepartment, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+                                }
+                                if (p.birthday.isNotBlank()) {
+                                    Text("Дата рождения: ${p.birthday}", style = MaterialTheme.typography.bodySmall)
+                                }
+                                if (p.placeOfBirth.isNotBlank()) {
+                                    Text(p.placeOfBirth, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                    if (p.biography.isNotBlank()) {
+                        item {
+                            Text(
+                                p.biography,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                    if (p.movieCredits.isNotEmpty()) {
+                        item {
+                            MediaCarouselRow(
+                                row = ContentRow("pm", "Фильмы", p.movieCredits, hasMore = false),
+                                settings = settings,
+                                onItemClick = { onOpenDetail(it.mediaType, it.id) }
+                            )
+                        }
+                    }
+                    if (p.tvCredits.isNotEmpty()) {
+                        item {
+                            MediaCarouselRow(
+                                row = ContentRow("ptv", "Сериалы", p.tvCredits, hasMore = false),
+                                settings = settings,
+                                onItemClick = { onOpenDetail(it.mediaType, it.id) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun reactionEmoji(type: String): String = when (type) {
+    "fire" -> "🔥"
+    "nice" -> "👍"
+    "think" -> "🤔"
+    "bore" -> "😴"
+    "shit" -> "💩"
+    else -> "⭐"
+}
+
+private fun reactionLabel(type: String): String = when (type) {
+    "fire" -> "Огонь"
+    "nice" -> "Круто"
+    "think" -> "Задуматься"
+    "bore" -> "Скучно"
+    "shit" -> "Ужасно"
+    else -> type
+}

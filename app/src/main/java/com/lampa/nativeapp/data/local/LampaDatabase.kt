@@ -1,0 +1,221 @@
+package com.lampa.nativeapp.data.local
+
+import android.content.Context
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Entity
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import kotlinx.coroutines.flow.Flow
+
+@Entity(tableName = "bookmarks", primaryKeys = ["cardId", "bookmarkType"])
+data class BookmarkEntity(
+    val cardId: Int,
+    val bookmarkType: String, // book, like, wath, look, viewed, scheduled, continued, thrown, history
+    val mediaType: String,    // movie | tv
+    val title: String,
+    val originalTitle: String,
+    val overview: String,
+    val posterPath: String?,
+    val backdropPath: String?,
+    val releaseDate: String,
+    val voteAverage: Double,
+    val source: String,
+    val imdbId: String?,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "timelines")
+data class TimelineEntity(
+    @PrimaryKey val timelineKey: String, // e.g., "movie_123" or "tv_456_s1_e2"
+    val cardId: Int,
+    val mediaType: String,
+    val season: Int = 0,
+    val episode: Int = 0,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val percent: Int = 0,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "search_history")
+data class SearchHistoryEntity(
+    @PrimaryKey val query: String,
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "plugins")
+data class PluginEntity(
+    @PrimaryKey val url: String,
+    val name: String = "",
+    val enabled: Boolean = true,
+    val isFromCub: Boolean = false,
+    val addedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "timetable")
+data class TimetableEntity(
+    @PrimaryKey val uniqueKey: String, // "${cardId}_s${season}_e${episode}"
+    val cardId: Int,
+    val seriesName: String,
+    val posterPath: String?,
+    val seasonNumber: Int,
+    val episodeNumber: Int,
+    val episodeName: String,
+    val airDate: String, // YYYY-MM-DD
+    val stillPath: String?
+)
+
+@Entity(tableName = "viewed_torrents")
+data class ViewedTorrentEntity(
+    @PrimaryKey val hash: String,
+    val viewedAt: Long = System.currentTimeMillis()
+)
+
+@Dao
+interface BookmarkDao {
+    @Query("SELECT * FROM bookmarks ORDER BY updatedAt DESC")
+    fun observeAll(): Flow<List<BookmarkEntity>>
+
+    @Query("SELECT * FROM bookmarks WHERE bookmarkType = :type ORDER BY updatedAt DESC")
+    fun observeByType(type: String): Flow<List<BookmarkEntity>>
+
+    @Query("SELECT * FROM bookmarks WHERE cardId = :cardId")
+    fun observeForCard(cardId: Int): Flow<List<BookmarkEntity>>
+
+    @Query("SELECT * FROM bookmarks WHERE cardId = :cardId")
+    suspend fun getForCard(cardId: Int): List<BookmarkEntity>
+
+    @Query("SELECT * FROM bookmarks ORDER BY updatedAt DESC")
+    suspend fun getAll(): List<BookmarkEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: BookmarkEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entities: List<BookmarkEntity>)
+
+    @Query("DELETE FROM bookmarks WHERE cardId = :cardId AND bookmarkType = :type")
+    suspend fun delete(cardId: Int, type: String)
+
+    @Query("DELETE FROM bookmarks WHERE bookmarkType = :type")
+    suspend fun clearType(type: String)
+
+    @Query("DELETE FROM bookmarks")
+    suspend fun clearAll()
+}
+
+@Dao
+interface TimelineDao {
+    @Query("SELECT * FROM timelines ORDER BY updatedAt DESC")
+    fun observeAll(): Flow<List<TimelineEntity>>
+
+    @Query("SELECT * FROM timelines WHERE cardId = :cardId")
+    fun observeForCard(cardId: Int): Flow<List<TimelineEntity>>
+
+    @Query("SELECT * FROM timelines WHERE timelineKey = :key LIMIT 1")
+    suspend fun getByKey(key: String): TimelineEntity?
+
+    @Query("SELECT * FROM timelines")
+    suspend fun getAll(): List<TimelineEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: TimelineEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entities: List<TimelineEntity>)
+
+    @Query("DELETE FROM timelines")
+    suspend fun clearAll()
+}
+
+@Dao
+interface SearchHistoryDao {
+    @Query("SELECT * FROM search_history ORDER BY timestamp DESC LIMIT 30")
+    fun observeHistory(): Flow<List<SearchHistoryEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: SearchHistoryEntity)
+
+    @Query("DELETE FROM search_history WHERE `query` = :query")
+    suspend fun delete(query: String)
+
+    @Query("DELETE FROM search_history")
+    suspend fun clearAll()
+}
+
+@Dao
+interface PluginDao {
+    @Query("SELECT * FROM plugins ORDER BY addedAt DESC")
+    fun observeAll(): Flow<List<PluginEntity>>
+
+    @Query("SELECT * FROM plugins ORDER BY addedAt DESC")
+    suspend fun getAll(): List<PluginEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: PluginEntity)
+
+    @Query("UPDATE plugins SET enabled = :enabled WHERE url = :url")
+    suspend fun setEnabled(url: String, enabled: Boolean)
+
+    @Query("DELETE FROM plugins WHERE url = :url")
+    suspend fun delete(url: String)
+}
+
+@Dao
+interface TimetableDao {
+    @Query("SELECT * FROM timetable WHERE airDate >= :fromDate ORDER BY airDate ASC, seasonNumber ASC, episodeNumber ASC")
+    fun observeUpcoming(fromDate: String): Flow<List<TimetableEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entries: List<TimetableEntity>)
+
+    @Query("DELETE FROM timetable WHERE cardId = :cardId")
+    suspend fun deleteForCard(cardId: Int)
+}
+
+@Dao
+interface ViewedTorrentDao {
+    @Query("SELECT hash FROM viewed_torrents")
+    fun observeHashes(): Flow<List<String>>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM viewed_torrents WHERE hash = :hash)")
+    suspend fun isViewed(hash: String): Boolean
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun markViewed(entity: ViewedTorrentEntity)
+}
+
+@Database(
+    entities = [
+        BookmarkEntity::class,
+        TimelineEntity::class,
+        SearchHistoryEntity::class,
+        PluginEntity::class,
+        TimetableEntity::class,
+        ViewedTorrentEntity::class
+    ],
+    version = 1,
+    exportSchema = false
+)
+abstract class LampaDatabase : RoomDatabase() {
+    abstract fun bookmarkDao(): BookmarkDao
+    abstract fun timelineDao(): TimelineDao
+    abstract fun searchHistoryDao(): SearchHistoryDao
+    abstract fun pluginDao(): PluginDao
+    abstract fun timetableDao(): TimetableDao
+    abstract fun viewedTorrentDao(): ViewedTorrentDao
+
+    companion object {
+        fun create(context: Context): LampaDatabase =
+            Room.databaseBuilder(
+                context.applicationContext,
+                LampaDatabase::class.java,
+                "lampa_native.db"
+            ).fallbackToDestructiveMigration().build()
+    }
+}

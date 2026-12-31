@@ -1,0 +1,577 @@
+package com.lampa.nativeapp.ui.screens
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BookmarkAdded
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DynamicFeed
+import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.OpenInBrowser
+import androidx.compose.material.icons.rounded.People
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.lampa.nativeapp.AppContainer
+import com.lampa.nativeapp.data.model.CubAccount
+import com.lampa.nativeapp.data.model.CubExtension
+import com.lampa.nativeapp.data.model.CubProfile
+import com.lampa.nativeapp.data.model.DeviceCodeSession
+import com.lampa.nativeapp.ui.components.LoadingCenter
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MoreMenuScreen(
+    onOpenFeed: () -> Unit,
+    onOpenReleases: () -> Unit,
+    onOpenCollections: () -> Unit,
+    onOpenPersons: () -> Unit,
+    onOpenFilter: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onOpenSubscribes: () -> Unit,
+    onOpenTimetable: () -> Unit,
+    onOpenNotices: () -> Unit,
+    onOpenAchievements: () -> Unit,
+    onOpenMyTorrents: () -> Unit,
+    onOpenAccount: () -> Unit,
+    onOpenExtensions: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    val entries = listOf(
+        MenuEntry("Аккаунт CUB и профили", "Синхронизация закладок и таймкодов", Icons.Rounded.AccountCircle, onOpenAccount),
+        MenuEntry("Расширения и плагины", "Каталог плагинов CUB и свои JS-скрипты", Icons.Rounded.Extension, onOpenExtensions),
+        MenuEntry("Настройки", "Material You, TMDB, Парсер, TorrServer, Плеер", Icons.Rounded.Settings, onOpenSettings),
+        MenuEntry("Мои торренты", "Торренты на TorrServer", Icons.Rounded.CloudDownload, onOpenMyTorrents),
+        MenuEntry("История просмотров", "Просмотренные фильмы и сериалы", Icons.Rounded.History, onOpenHistory),
+        MenuEntry("Календарь серий", "Расписание выхода новых эпизодов", Icons.Rounded.CalendarMonth, onOpenTimetable),
+        MenuEntry("Подписки", "Отслеживаемые сериалы и озвучки", Icons.Rounded.BookmarkAdded, onOpenSubscribes),
+        MenuEntry("Уведомления", "События и релизы", Icons.Rounded.Notifications, onOpenNotices),
+        MenuEntry("Достижения", "Прогресс аккаунта CUB", Icons.Rounded.EmojiEvents, onOpenAchievements),
+        MenuEntry("Лента", "Новые серии, трейлеры и топы", Icons.Rounded.DynamicFeed, onOpenFeed),
+        MenuEntry("Релизы", "Новые цифровые релизы", Icons.Rounded.HighQuality, onOpenReleases),
+        MenuEntry("Подборки", "Коллекции CUB", Icons.Rounded.AutoAwesome, onOpenCollections),
+        MenuEntry("Персоны", "Популярные актёры и режиссёры", Icons.Rounded.People, onOpenPersons),
+        MenuEntry("Фильтр", "Расширенный поиск по параметрам", Icons.Rounded.FilterList, onOpenFilter)
+    )
+
+    Scaffold(
+        topBar = { TopAppBar(title = { Text("Меню Lampa") }) }
+    ) { padding ->
+        LazyColumn(
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            items(entries) { item ->
+                Card(
+                    onClick = item.onClick,
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+                ) {
+                    ListItem(
+                        headlineContent = { Text(item.title, fontWeight = FontWeight.Medium) },
+                        supportingContent = { Text(item.subtitle) },
+                        leadingContent = {
+                            Icon(item.icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+private data class MenuEntry(
+    val title: String,
+    val subtitle: String,
+    val icon: ImageVector,
+    val onClick: () -> Unit
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AccountScreen(
+    container: AppContainer,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val account by container.settingsRepository.accountFlow.collectAsState(initial = CubAccount())
+    val scope = rememberCoroutineScope()
+
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var sixDigitCode by remember { mutableStateOf("") }
+    var statusText by remember { mutableStateOf<String?>(null) }
+    var profiles by remember { mutableStateOf<List<CubProfile>>(emptyList()) }
+    var deviceSession by remember { mutableStateOf<DeviceCodeSession?>(null) }
+
+    LaunchedEffect(account.isLoggedIn) {
+        if (account.isLoggedIn) {
+            profiles = runCatching { container.cubApi.loadProfiles() }.getOrDefault(emptyList())
+        } else {
+            profiles = emptyList()
+        }
+    }
+
+    LaunchedEffect(deviceSession) {
+        val session = deviceSession ?: return@LaunchedEffect
+        val deadline = System.currentTimeMillis() + session.expiresInSeconds * 1000L
+        while (System.currentTimeMillis() < deadline && deviceSession != null) {
+            delay(session.intervalSeconds * 1000L)
+            val approved = container.cubApi.pollDeviceToken(session.deviceCode)
+            if (approved != null) {
+                deviceSession = null
+                statusText = "Вход выполнен: ${approved.email}"
+                container.repository.syncBookmarksWithCub()
+                break
+            }
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Аккаунт CUB") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        LazyColumn(
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            if (account.isLoggedIn) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(account.email.ifBlank { "Аккаунт подключён" }, style = MaterialTheme.typography.titleLarge)
+                            Text("Активный профиль: ${account.profile.name}", style = MaterialTheme.typography.bodyMedium)
+                            Spacer(Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Button(onClick = {
+                                    scope.launch {
+                                        container.repository.syncBookmarksWithCub()
+                                        statusText = "Закладки синхронизированы"
+                                    }
+                                }) {
+                                    Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Синхронизировать")
+                                }
+                                OutlinedButton(onClick = {
+                                    scope.launch {
+                                        container.cubApi.logout()
+                                        statusText = "Вышли из аккаунта"
+                                    }
+                                }) {
+                                    Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Выйти")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (profiles.isNotEmpty()) {
+                    item {
+                        Text("Профили", style = MaterialTheme.typography.titleMedium)
+                    }
+                    items(profiles, key = { it.id }) { p ->
+                        Card(
+                            onClick = {
+                                scope.launch {
+                                    container.cubApi.selectProfile(p)
+                                    statusText = "Выбран профиль: ${p.name}"
+                                }
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (p.id == account.profile.id) {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                } else MaterialTheme.colorScheme.surfaceContainer
+                            )
+                        ) {
+                            ListItem(
+                                headlineContent = { Text(p.name) },
+                                supportingContent = { Text(if (p.child) "Детский профиль (${p.age}+)" else "Взрослый профиль") },
+                                leadingContent = { Icon(Icons.Rounded.AccountCircle, contentDescription = null) }
+                            )
+                        }
+                    }
+                }
+            } else {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text("Вход по Email и паролю", style = MaterialTheme.typography.titleMedium)
+                            OutlinedTextField(
+                                value = email,
+                                onValueChange = { email = it },
+                                label = { Text("Email") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = password,
+                                onValueChange = { password = it },
+                                label = { Text("Пароль") },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Button(
+                                onClick = {
+                                    scope.launch {
+                                        val (acc, err) = container.cubApi.signInWithEmailPassword(email, password)
+                                        if (acc != null) {
+                                            statusText = "Вход выполнен: ${acc.email}"
+                                            container.repository.syncBookmarksWithCub()
+                                        } else {
+                                            statusText = err ?: "Ошибка входа"
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Войти")
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Card(
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text("Вход по коду устройства", style = MaterialTheme.typography.titleMedium)
+                            val session = deviceSession
+                            if (session == null) {
+                                OutlinedButton(
+                                    onClick = {
+                                        scope.launch {
+                                            deviceSession = container.cubApi.requestDeviceCode()
+                                            if (deviceSession == null) statusText = "Не удалось получить код"
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Получить код активации")
+                                }
+                            } else {
+                                Text(
+                                    "Код: ${session.userCode}",
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text("Подтвердите вход на сайте CUB и дождитесь синхронизации.", style = MaterialTheme.typography.bodySmall)
+                                Button(
+                                    onClick = {
+                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(session.verificationUrl))
+                                        runCatching { context.startActivity(intent) }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Открыть страницу подтверждения")
+                                }
+                            }
+
+                            Spacer(Modifier.height(4.dp))
+                            OutlinedTextField(
+                                value = sixDigitCode,
+                                onValueChange = { if (it.length <= 6) sixDigitCode = it },
+                                label = { Text("Или введите 6-значный код с cub.best/add") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        val acc = container.cubApi.signInWithCode(sixDigitCode)
+                                        if (acc != null) {
+                                            statusText = "Устройство привязано: ${acc.email}"
+                                            container.repository.syncBookmarksWithCub()
+                                        } else {
+                                            statusText = "Неверный или устаревший код"
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Привязать по 6-значному коду")
+                            }
+                        }
+                    }
+                }
+            }
+
+            statusText?.let { msg ->
+                item {
+                    Text(msg, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ExtensionsScreen(
+    container: AppContainer,
+    onBack: () -> Unit
+) {
+    val installed by container.repository.observePlugins().collectAsState(initial = emptyList())
+    val scope = rememberCoroutineScope()
+
+    var storeCategories by remember { mutableStateOf<Map<String, List<CubExtension>>>(emptyMap()) }
+    var loadingStore by remember { mutableStateOf(true) }
+    var showAddDialog by remember { mutableStateOf(false) }
+    var newPluginUrl by remember { mutableStateOf("") }
+
+    LaunchedEffect(Unit) {
+        storeCategories = runCatching { container.cubApi.loadExtensionsStore() }.getOrDefault(emptyMap())
+        loadingStore = false
+    }
+
+    LaunchedEffect(installed) {
+        container.pluginBridge.syncPlugins(installed.filter { it.enabled }.map { it.url })
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Расширения и плагины") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
+                    }
+                }
+            )
+        },
+        floatingActionButton = {
+            FloatingActionButton(onClick = { showAddDialog = true }) {
+                Icon(Icons.Rounded.Add, contentDescription = "Добавить плагин")
+            }
+        }
+    ) { padding ->
+        LazyColumn(
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            item {
+                Text("Установленные плагины (${installed.size})", style = MaterialTheme.typography.titleLarge)
+            }
+            if (installed.isEmpty()) {
+                item {
+                    Text(
+                        "Нет установленных плагинов. Нажмите + чтобы добавить URL плагина Lampa или выберите из магазина CUB ниже.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                items(installed, key = { it.url }) { plugin ->
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+                    ) {
+                        ListItem(
+                            headlineContent = { Text(plugin.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            supportingContent = { Text(plugin.url, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            trailingContent = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Switch(
+                                        checked = plugin.enabled,
+                                        onCheckedChange = { enabled ->
+                                            scope.launch { container.repository.setPluginEnabled(plugin.url, enabled) }
+                                        }
+                                    )
+                                    IconButton(onClick = {
+                                        scope.launch { container.repository.removePlugin(plugin.url) }
+                                    }) {
+                                        Icon(Icons.Rounded.Delete, contentDescription = "Удалить")
+                                    }
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+
+            item {
+                Spacer(Modifier.height(10.dp))
+                Text("Магазин расширений CUB", style = MaterialTheme.typography.titleLarge)
+            }
+
+            if (loadingStore) {
+                item { Box(Modifier.height(120.dp)) { LoadingCenter("Загружаем магазин CUB...") } }
+            } else {
+                storeCategories.forEach { (categoryTitle, list) ->
+                    item("cat_$categoryTitle") {
+                        Text(categoryTitle, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                    }
+                    items(list, key = { "${categoryTitle}_${it.id}" }) { ext ->
+                        val isInstalled = installed.any { it.url == ext.url }
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+                        ) {
+                            ListItem(
+                                headlineContent = { Text(ext.name) },
+                                supportingContent = {
+                                    Text(
+                                        buildString {
+                                            if (ext.author.isNotBlank()) append("Автор: ${ext.author} • ")
+                                            append(ext.description)
+                                        },
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                trailingContent = {
+                                    if (isInstalled) {
+                                        TextButton(onClick = {
+                                            scope.launch { container.repository.removePlugin(ext.url) }
+                                        }) { Text("Удалить") }
+                                    } else {
+                                        Button(onClick = {
+                                            scope.launch { container.repository.addPlugin(ext.url, ext.name, isFromCub = true) }
+                                        }) { Text("Установить") }
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddDialog) {
+        AlertDialog(
+            onDismissRequest = { showAddDialog = false },
+            title = { Text("Добавить плагин по URL") },
+            text = {
+                OutlinedTextField(
+                    value = newPluginUrl,
+                    onValueChange = { newPluginUrl = it },
+                    label = { Text("https://example.com/plugin.js") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val u = newPluginUrl.trim()
+                    if (u.isNotBlank()) {
+                        scope.launch { container.repository.addPlugin(u) }
+                        newPluginUrl = ""
+                    }
+                    showAddDialog = false
+                }) { Text("Добавить") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddDialog = false }) { Text("Отмена") }
+            }
+        )
+    }
+}

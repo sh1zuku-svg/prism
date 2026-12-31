@@ -1,0 +1,153 @@
+package com.lampa.nativeapp.data.model
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class ThemeMode(val label: String) {
+    SYSTEM("Как в системе"),
+    DARK("Тёмная"),
+    LIGHT("Светлая"),
+    AMOLED("AMOLED Чёрная")
+}
+
+@Serializable
+enum class AccentPalette(val label: String, val seedColorHex: Long) {
+    DYNAMIC("Material You (обои)", 0xFFF5B841),
+    LAMPA_AMBER("Lampa Золотой", 0xFFF5B841),
+    CINEMA_CRIMSON("Кинотеатр", 0xFFD9383A),
+    OCEAN_BLUE("Океан", 0xFF3A86FF),
+    EMERALD("Изумруд", 0xFF2EC4B6),
+    VIOLET("Аметист", 0xFF8338EC)
+}
+
+@Serializable
+enum class ParserType(val key: String, val label: String) {
+    JACKETT("jackett", "Jackett"),
+    PROWLARR("prowlarr", "Prowlarr"),
+    TORRSERVER("torrserver", "TorrServer")
+}
+
+@Serializable
+enum class LinkUseMode(val key: String, val label: String) {
+    ONE("one", "Основная ссылка"),
+    TWO("two", "Дополнительная ссылка"),
+    BOTH("both", "Обе ссылки")
+}
+
+@Serializable
+enum class ResumeMode(val key: String, val label: String) {
+    CONTINUE("continue", "Продолжать"),
+    ASK("ask", "Спрашивать"),
+    AGAIN("again", "С начала")
+}
+
+@Serializable
+enum class StartPage(val key: String, val label: String) {
+    MAIN("main", "Главная"),
+    FEED("feed", "Лента"),
+    BOOKMARKS("bookmarks", "Закладки"),
+    HISTORY("history", "История"),
+    MY_TORRENTS("mytorrents", "Мои торренты")
+}
+
+@Serializable
+data class MenuItemConfig(
+    val id: String,
+    val title: String,
+    val visible: Boolean = true,
+    val order: Int = 0
+)
+
+@Serializable
+data class AppSettings(
+    // Theme & Material You
+    val themeMode: ThemeMode = ThemeMode.DARK,
+    val useDynamicColor: Boolean = true,
+    val accentPalette: AccentPalette = AccentPalette.DYNAMIC,
+
+    // Interface & Language
+    val appLanguage: String = "ru",
+    val tmdbLanguage: String = "ru",
+    val startPage: StartPage = StartPage.MAIN,
+    val showCardQuality: Boolean = true,
+    val showCardEpisodes: Boolean = true,
+    val showCardReactions: Boolean = true,
+    val showAdultContent: Boolean = false,
+    val blockLgbtContent: Boolean = false,
+    val onlyReleased: Boolean = false,
+
+    // Source & Mirrors & Proxy
+    val catalogSource: String = "tmdb", // tmdb | cub
+    val posterSize: String = "w300",    // w200 | w300 | w500
+    val cubDomain: String = "cub.best",
+    val customCubMirrors: List<String> = emptyList(),
+    val useTmdbProxy: Boolean = false,
+    val tmdbProxyApi: String = "",
+    val tmdbProxyImage: String = "",
+
+    // Player
+    val useExternalPlayer: Boolean = false,
+    val externalPlayerPackage: String = "",
+    val defaultQuality: String = "1080",
+    val rewindSeconds: Int = 20,
+    val resumeMode: ResumeMode = ResumeMode.ASK,
+    val autoPlayNextEpisode: Boolean = true,
+    val subtitlesSizeSp: Int = 18,
+    val subtitlesBackground: Boolean = false,
+    val openTrailersInYouTube: Boolean = false,
+
+    // Torrent Parser
+    val parserType: ParserType = ParserType.JACKETT,
+    val parserUseLink: LinkUseMode = LinkUseMode.ONE,
+    val parserTimeoutSeconds: Int = 15,
+    val parseInGlobalSearch: Boolean = true,
+    val jackettUrl: String = "",
+    val jackettKey: String = "",
+    val jackettUrlTwo: String = "",
+    val jackettKeyTwo: String = "",
+    val jackettHealthyOnly: Boolean = false,
+    val prowlarrUrl: String = "",
+    val prowlarrKey: String = "",
+    val prowlarrUrlTwo: String = "",
+    val prowlarrKeyTwo: String = "",
+    val torrserverSearchType: String = "both", // rutor | torznab | both
+
+    // TorrServer
+    val useExternalTorrServeApp: Boolean = false,
+    val torrserverUrl: String = "",
+    val torrserverUrlTwo: String = "",
+    val torrserverUseLink: LinkUseMode = LinkUseMode.ONE,
+    val torrserverAuthEnabled: Boolean = false,
+    val torrserverLogin: String = "",
+    val torrserverPassword: String = "",
+    val torrserverSaveToDb: Boolean = false,
+    val torrserverPreload: Boolean = true,
+    val torrserverGstreamer: Boolean = false,
+    val torrserverTrackTimecode: Boolean = true,
+
+    // Account & Security
+    val accountSyncEnabled: Boolean = true,
+    val parentalPin: String = "",
+    val lockSettingsWithPin: Boolean = false,
+    val lockExtensionsWithPin: Boolean = false,
+
+    // Menu & Home Row Ordering
+    val hiddenMenuIds: List<String> = emptyList(),
+    val menuOrder: List<String> = defaultMenuOrder(),
+    val homeRowOrder: List<String> = emptyList()
+) {
+    val activeTorrServerUrl: String
+        get() = when (torrserverUseLink) {
+            LinkUseMode.TWO -> torrserverUrlTwo.ifBlank { torrserverUrl }
+            else -> torrserverUrl.ifBlank { torrserverUrlTwo }
+        }.trim().trimEnd('/')
+
+    companion object {
+        fun defaultMenuOrder(): List<String> = listOf(
+            "main", "feed", "movie", "cartoon", "tv", "multtv",
+            "anime", "relise", "myperson", "catalog", "filter",
+            "favorite", "history", "subscribes", "timetable",
+            "achievements", "mytorrents"
+        )
+    }
+}
