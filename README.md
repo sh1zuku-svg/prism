@@ -1,6 +1,8 @@
 <div align="center">
 
-# 💡 Lampa Native (Material You)
+<img src="docs/icon.png" width="120" alt="Lampa Native Icon" />
+
+# Lampa Native (Material You)
 
 **Нативное open-source Android-приложение для каталога Lampa на Kotlin, Jetpack Compose и Material 3**
 
