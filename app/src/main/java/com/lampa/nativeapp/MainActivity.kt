@@ -28,6 +28,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -41,8 +43,11 @@ import androidx.navigation.navArgument
 import com.lampa.nativeapp.data.model.AppSettings
 import com.lampa.nativeapp.data.model.MediaType
 import com.lampa.nativeapp.data.model.StartPage
+import com.lampa.nativeapp.data.remote.UpdateCheckResult
+import com.lampa.nativeapp.ui.components.AppUpdateDialog
 import com.lampa.nativeapp.ui.components.LoadingCenter
 import com.lampa.nativeapp.ui.navigation.LampaRoutes
+import kotlinx.coroutines.launch
 import com.lampa.nativeapp.ui.screens.AccountScreen
 import com.lampa.nativeapp.ui.screens.AchievementsScreen
 import com.lampa.nativeapp.ui.screens.BookmarksScreen
@@ -119,6 +124,23 @@ private fun LampaRootApp(
     val navController = rememberNavController()
     val backStack by navController.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route ?: LampaRoutes.HOME
+    val scope = rememberCoroutineScope()
+    var startupUpdatePrompt by remember { mutableStateOf<UpdateCheckResult?>(null) }
+
+    // Auto-check GitHub Releases once on launch when enabled
+    LaunchedEffect(Unit) {
+        if (settings.autoCheckUpdates) {
+            container.appUpdater.checkForUpdates().onSuccess { result ->
+                val release = result.latestRelease
+                if (result.isUpdateAvailable &&
+                    release != null &&
+                    release.tagName != settings.skippedUpdateTag
+                ) {
+                    startupUpdatePrompt = result
+                }
+            }
+        }
+    }
 
     // Sync enabled JS plugins into headless PluginBridge on launch
     val installedPlugins by container.repository.observePlugins().collectAsState(initial = emptyList())
@@ -528,5 +550,20 @@ private fun LampaRootApp(
                 }
             }
         }
+    }
+
+    startupUpdatePrompt?.let { result ->
+        AppUpdateDialog(
+            result = result,
+            updater = container.appUpdater,
+            allowSkipVersion = true,
+            onSkipVersion = { tag ->
+                startupUpdatePrompt = null
+                scope.launch {
+                    container.settingsRepository.updateSettings { it.copy(skippedUpdateTag = tag) }
+                }
+            },
+            onDismiss = { startupUpdatePrompt = null }
+        )
     }
 }

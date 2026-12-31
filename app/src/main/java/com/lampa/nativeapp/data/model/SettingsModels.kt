@@ -131,6 +131,10 @@ data class AppSettings(
     val lockSettingsWithPin: Boolean = false,
     val lockExtensionsWithPin: Boolean = false,
 
+    // Updates
+    val autoCheckUpdates: Boolean = true,
+    val skippedUpdateTag: String = "",
+
     // Menu & Home Row Ordering
     val hiddenMenuIds: List<String> = emptyList(),
     val menuOrder: List<String> = defaultMenuOrder(),

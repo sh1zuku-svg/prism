@@ -67,6 +67,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.lampa.nativeapp.AppContainer
+import com.lampa.nativeapp.BuildConfig
 import com.lampa.nativeapp.data.model.AccentPalette
 import com.lampa.nativeapp.data.model.AppSettings
 import com.lampa.nativeapp.data.model.LinkUseMode
@@ -76,6 +77,8 @@ import com.lampa.nativeapp.data.model.ResumeMode
 import com.lampa.nativeapp.data.model.StartPage
 import com.lampa.nativeapp.data.model.ThemeMode
 import com.lampa.nativeapp.data.remote.TorrentTitleParser
+import com.lampa.nativeapp.data.remote.UpdateCheckResult
+import com.lampa.nativeapp.ui.components.AppUpdateDialog
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -99,6 +102,9 @@ fun SettingsScreen(
     var importJsonDialog by remember { mutableStateOf(false) }
     var importDraft by remember { mutableStateOf("") }
     var importStatus by remember { mutableStateOf<String?>(null) }
+    var checkingUpdates by remember { mutableStateOf(false) }
+    var updateStatusText by remember { mutableStateOf<String?>(null) }
+    var updateDialogResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
 
     fun update(block: (AppSettings) -> AppSettings) {
         scope.launch { container.settingsRepository.updateSettings(block) }
@@ -522,6 +528,74 @@ fun SettingsScreen(
                     }
                 }
             }
+
+            // 8. Updates & Changelog
+            item {
+                SettingsSection("Обновления (GitHub)") {
+                    Text(
+                        text = "Текущая версия: v${BuildConfig.VERSION_NAME} (сборка ${BuildConfig.VERSION_CODE})",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                    SettingsSwitch(
+                        title = "Автопроверка обновлений",
+                        subtitle = "Проверять новые релизы на GitHub при запуске",
+                        checked = settings.autoCheckUpdates
+                    ) { v ->
+                        update { it.copy(autoCheckUpdates = v) }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            enabled = !checkingUpdates,
+                            onClick = {
+                                scope.launch {
+                                    checkingUpdates = true
+                                    updateStatusText = null
+                                    container.appUpdater.checkForUpdates().onSuccess { res ->
+                                        if (res.isUpdateAvailable && res.latestRelease != null) {
+                                            updateStatusText = "Найдено обновление ${res.latestRelease.tagName}"
+                                            updateDialogResult = res
+                                        } else {
+                                            updateStatusText = "Установлена актуальная версия v${res.currentVersion}"
+                                        }
+                                    }.onFailure { err ->
+                                        updateStatusText = err.localizedMessage ?: "Не удалось проверить обновления"
+                                    }
+                                    checkingUpdates = false
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(if (checkingUpdates) "Проверка..." else "Проверить")
+                        }
+                        OutlinedButton(
+                            enabled = !checkingUpdates,
+                            onClick = {
+                                scope.launch {
+                                    checkingUpdates = true
+                                    updateStatusText = null
+                                    container.appUpdater.checkForUpdates().onSuccess { res ->
+                                        if (res.combinedChangelog.isNotBlank()) {
+                                            updateDialogResult = res
+                                        } else {
+                                            updateStatusText = "Список изменений пока пуст"
+                                        }
+                                    }.onFailure { err ->
+                                        updateStatusText = err.localizedMessage ?: "Не удалось загрузить ченджлог"
+                                    }
+                                    checkingUpdates = false
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Ченджлог")
+                        }
+                    }
+                    updateStatusText?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
         }
     }
 
@@ -604,6 +678,19 @@ fun SettingsScreen(
                     importDraft = ""
                 }) { Text("Отмена") }
             }
+        )
+    }
+
+    updateDialogResult?.let { res ->
+        AppUpdateDialog(
+            result = res,
+            updater = container.appUpdater,
+            allowSkipVersion = false,
+            onSkipVersion = { tag ->
+                updateDialogResult = null
+                update { it.copy(skippedUpdateTag = tag) }
+            },
+            onDismiss = { updateDialogResult = null }
         )
     }
 }

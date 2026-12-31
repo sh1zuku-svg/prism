@@ -3,6 +3,7 @@ package com.lampa.nativeapp
 import android.app.Application
 import com.lampa.nativeapp.data.local.LampaDatabase
 import com.lampa.nativeapp.data.local.SettingsRepository
+import com.lampa.nativeapp.data.remote.AppUpdater
 import com.lampa.nativeapp.data.remote.CubApi
 import com.lampa.nativeapp.data.remote.LampaMirrors
 import com.lampa.nativeapp.data.remote.TmdbApi
@@ -37,6 +38,7 @@ class AppContainer(application: Application) {
     val torrentParser = TorrentParserClient(okHttpClient, json, settingsRepository, database.viewedTorrentDao())
     val torrServer = TorrServerClient(okHttpClient, json, settingsRepository)
     val pluginBridge = PluginBridge(application, okHttpClient, json)
+    val appUpdater = AppUpdater(application, okHttpClient, json)
 }
 
 class LampaApplication : Application() {
