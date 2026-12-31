@@ -1,0 +1,50 @@
+name: Release APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run Unit Tests
+        run: ./gradlew testDebugUnitTest
+
+      - name: Build Debug APK
+        run: ./gradlew assembleDebug
+
+      - name: Prepare Release APK
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk "lampa-native-${GITHUB_REF_NAME}-debug.apk"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" "lampa-native-${GITHUB_REF_NAME}-debug.apk" \
+            --title "Lampa Native ${GITHUB_REF_NAME} (Material You)" \
+            --notes "Нативный Android-клиент Lampa на Kotlin + Jetpack Compose + Material 3 (Material You).
+
+          ### Установка
+          1. Скачайте \`lampa-native-${GITHUB_REF_NAME}-debug.apk\` ниже.
+          2. Установите на смартфон с Android 7.0+ (разрешив установку из неизвестных источников).
+
+          *Тестовая debug-сборка собрана автоматически в GitHub Actions.*"
