@@ -10,13 +10,18 @@ import com.lampa.nativeapp.data.model.TorrServerStatus
 import com.lampa.nativeapp.data.model.TorrServerTorrent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
@@ -40,12 +45,33 @@ class TorrServerClient(
                 builder.header("Authorization", "Basic $encoded")
             }
         }
+
+        fun parseLiveStats(obj: JsonObject): TorrServerLiveStats {
+            return TorrServerLiveStats(
+                downloadSpeedBytesPerSec = obj["download_speed"].asDoubleOrNull()?.toLong()
+                    ?: obj["download_speed"].asLongOrNull() ?: 0L,
+                activePeers = obj["active_peers"].asIntOrNull() ?: 0,
+                totalPeers = obj["total_peers"].asIntOrNull() ?: 0,
+                connectedSeeders = obj["connected_seeders"].asIntOrNull() ?: 0,
+                preloadedBytes = obj["preloaded_bytes"].asLongOrNull() ?: 0L,
+                preloadSize = obj["preload_size"].asLongOrNull() ?: 0L,
+                statString = obj["stat_string"].asStringOrNull().orEmpty(),
+                statCode = obj["stat"].asIntOrNull() ?: 0
+            )
+        }
     }
 
     private val shortClient: OkHttpClient by lazy {
         baseClient.newBuilder()
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(10, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val preloadClient: OkHttpClient by lazy {
+        baseClient.newBuilder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
             .build()
     }
 
@@ -104,7 +130,8 @@ class TorrServerClient(
         title: String,
         magnetOrLink: String,
         posterUrl: String,
-        movie: MediaItem?
+        movie: MediaItem?,
+        onProgress: ((TorrServerLiveStats?) -> Unit)? = null
     ): Result<TorrServerTorrent> {
         val settings = settingsRepository.currentSettings()
         val category = if (movie?.mediaType == MediaType.TV) "tv" else "movie"
@@ -125,10 +152,17 @@ class TorrServerClient(
         val hash = addObj?.get("hash").asStringOrNull()
             ?: return Result.failure(IllegalStateException("TorrServer не вернул hash торрента"))
 
-        return waitForFiles(hash)
+        if (addObj != null) {
+            onProgress?.invoke(parseLiveStats(addObj))
+        }
+        return waitForFiles(hash, onProgress = onProgress)
     }
 
-    suspend fun waitForFiles(hash: String, maxAttempts: Int = 30): Result<TorrServerTorrent> {
+    suspend fun waitForFiles(
+        hash: String,
+        maxAttempts: Int = 55,
+        onProgress: ((TorrServerLiveStats?) -> Unit)? = null
+    ): Result<TorrServerTorrent> {
         val settings = settingsRepository.currentSettings()
         val viewedIds = if (settings.torrserverTrackTimecode) fetchViewedIds(hash) else emptySet()
 
@@ -136,14 +170,17 @@ class TorrServerClient(
             val raw = postJson("/torrents", """{"action":"get","hash":"${hash.escapeJson()}"}""")
             if (raw != null) {
                 val obj = runCatching { json.parseToJsonElement(raw).asObjectOrNull() }.getOrNull()
-                if (obj != null && obj["file_stats"].asArrayOrNull() != null) {
-                    val parsed = parseTorrentObject(obj, viewedIds)
-                    if (parsed != null && parsed.files.isNotEmpty()) {
-                        return Result.success(parsed)
+                if (obj != null) {
+                    onProgress?.invoke(parseLiveStats(obj))
+                    if (obj["file_stats"].asArrayOrNull() != null) {
+                        val parsed = parseTorrentObject(obj, viewedIds)
+                        if (parsed != null && parsed.files.isNotEmpty()) {
+                            return Result.success(parsed)
+                        }
                     }
                 }
             }
-            delay(1500L)
+            delay(750L)
         }
         return Result.failure(IllegalStateException("Превышено время ожидания метаданных торрента"))
     }
@@ -164,13 +201,24 @@ class TorrServerClient(
         if (!settings.torrserverPreload) return
         val base = normalizeBaseUrl(settings.activeTorrServerUrl)
         if (base.isBlank()) return
-        withContext(Dispatchers.IO) {
-            val req = Request.Builder()
-                .url("$base/stream?link=$hash&index=$fileId&preload")
-                .get()
-                .apply { applyAuthHeader(this, settings) }
-                .build()
-            runCatching { shortClient.newCall(req).execute().close() }
+        val req = Request.Builder()
+            .url("$base/stream?link=$hash&index=$fileId&preload")
+            .get()
+            .apply { applyAuthHeader(this, settings) }
+            .build()
+        val call = preloadClient.newCall(req)
+        suspendCancellableCoroutine { cont ->
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) cont.resumeWith(Result.success(Unit))
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    runCatching { response.close() }
+                    if (cont.isActive) cont.resumeWith(Result.success(Unit))
+                }
+            })
         }
     }
 
@@ -180,22 +228,22 @@ class TorrServerClient(
         val totalPeers: Int = 0,
         val connectedSeeders: Int = 0,
         val preloadedBytes: Long = 0L,
-        val preloadSize: Long = 0L
-    )
+        val preloadSize: Long = 0L,
+        val statString: String = "",
+        val statCode: Int = 0
+    ) {
+        val preloadFraction: Float
+            get() = if (preloadSize > 0L) (preloadedBytes.toFloat() / preloadSize.toFloat()).coerceIn(0f, 1f) else 0f
+
+        val preloadPercent: Int
+            get() = (preloadFraction * 100f).toInt().coerceIn(0, 100)
+    }
 
     suspend fun getTorrentLiveStats(hash: String): TorrServerLiveStats? {
         if (hash.isBlank()) return null
         val raw = postJson("/torrents", """{"action":"get","hash":"${hash.escapeJson()}"}""") ?: return null
         val obj = runCatching { json.parseToJsonElement(raw).asObjectOrNull() }.getOrNull() ?: return null
-        return TorrServerLiveStats(
-            downloadSpeedBytesPerSec = obj["download_speed"].asDoubleOrNull()?.toLong()
-                ?: obj["download_speed"].asLongOrNull() ?: 0L,
-            activePeers = obj["active_peers"].asIntOrNull() ?: 0,
-            totalPeers = obj["total_peers"].asIntOrNull() ?: 0,
-            connectedSeeders = obj["connected_seeders"].asIntOrNull() ?: 0,
-            preloadedBytes = obj["preloaded_bytes"].asLongOrNull() ?: 0L,
-            preloadSize = obj["preload_size"].asLongOrNull() ?: 0L
-        )
+        return parseLiveStats(obj)
     }
 
     suspend fun buildStreamUrl(hash: String, file: TorrServerFileStat): String {

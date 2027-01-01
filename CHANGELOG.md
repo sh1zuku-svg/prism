@@ -2,6 +2,22 @@
 
 All notable changes in **Prism** (formerly *Lampa Native*) are documented here and automatically rendered inside the app update dialog and GitHub Releases.
 
+## [v1.3.1]
+### English
+- **Live Torrent Preload & Telemetry Dialogs:** Replaced the ~10-second silent wait after selecting a torrent file with an instant **Preloading torrent** dialog displaying real-time TorrServer buffer progress (`%`, `preloaded / target` MB progress bar), download speed (`↓/s`), active/total peers, connected seeders, localized TorrServer status, elapsed timer, and a **Play now** button to jump straight into playback without waiting for 100% buffer completion.
+- **Metadata Fetching Progress & Faster Polling:** Selecting a torrent card now shows live TorrServer peer/speed telemetry (`stat_string`, active peers, seeders, speed) while resolving torrent files, with faster metadata polling (`750ms` vs `1500ms`) and consistent preload dialogs in **My Torrents** too.
+- **Upgraded Player Buffering HUD:** When Media3 buffers a TorrServer stream, the center HUD now shows the buffer progress bar (`%` and `MB / MB`), download speed, peers, and seeders.
+
+### Українська
+- **Живий прогрес передзавантаження торентів:** Прибрано ~10-секундну «тиху» паузу після вибору файлу в торенті — тепер одразу відкривається вікно передзавантаження зі смугою прогресу (`%` та `МБ / МБ`), швидкістю (`↓/с`), активними/усіма пірами, сідами, статусом TorrServer, таймером і кнопкою **Запустити одразу**.
+- **Прогрес отримання метаданих і «Мої торенти»:** Під час додавання торента показується жива телеметрія підключення до пірів і швидкості з прискореним опитуванням (`750 мс`), а діалог передзавантаження працює також у розділі **Мої торенти**.
+- **Покращений індикатор буферизації у плеєрі:** Під час буферизації потоку плеєр тепер показує шкалу заповнення буфера (`%` та `МБ / МБ`), швидкість, піри й сіди.
+
+### Русский
+- **Живой прогресс предзагрузки торрентов:** Убрана ~10-секундная «тихая» пауза при выборе файла торрента — теперь сразу открывается окно предзагрузки с прогресс-баром (`%` и `МБ / МБ`), скоростью загрузки (`↓/с`), активными/общими пирами, сидами, статусом TorrServer, таймером и кнопкой **Запустить сразу** для мгновенного старта без ожидания 100% буфера.
+- **Живой статус получения файлов и «Мои торренты»:** При выборе торрента на экране поиска отображается скорость, пиры, сиды и статус TorrServer с ускоренным опросом (`750 мс`), а прогресс предзагрузки теперь также работает при запуске из раздела **Мои торренты**.
+- **Улучшенный HUD буферизации в плеере:** При буферизации потока по центру плеера теперь отображается полоса прогресса предзагрузки (`%` и `МБ / МБ`), скорость, пиры и сиды.
+
 ## [v1.3.0]
 ### English
 - **Cinema Player Upgrades:** Added hold-for-`2x` playback speed gesture, `0.5x–2.0x` speed menu, 4 video aspect/zoom modes with HUD feedback, `+85s` skip-intro pill, `LoudnessEnhancer` Dialogue Boost (`Off / +6 / +12 / +18 dB`), local `.srt`/`.vtt`/`.ass` subtitle picker, subtitle sizing/background styling, and **Cast to TV** chooser.

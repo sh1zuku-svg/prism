@@ -56,6 +56,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -73,17 +74,25 @@ import com.lampa.nativeapp.AppContainer
 import com.lampa.nativeapp.data.model.AppSettings
 import com.lampa.nativeapp.data.model.MediaItem
 import com.lampa.nativeapp.data.model.MediaType
+import com.lampa.nativeapp.data.model.TorrServerFileStat
 import com.lampa.nativeapp.data.model.TorrServerTorrent
 import com.lampa.nativeapp.data.model.TorrentFilterState
 import com.lampa.nativeapp.data.model.TorrentResult
 import com.lampa.nativeapp.data.model.TorrentSort
 import com.lampa.nativeapp.data.remote.TmdbApi
+import com.lampa.nativeapp.data.remote.TorrServerClient
 import com.lampa.nativeapp.data.remote.TorrentParserClient
 import com.lampa.nativeapp.data.remote.TorrentTitleParser
 import com.lampa.nativeapp.ui.components.EmptyOrErrorState
 import com.lampa.nativeapp.ui.components.LoadingCenter
+import com.lampa.nativeapp.ui.components.TorrentMetadataDialog
+import com.lampa.nativeapp.ui.components.TorrentPreloadDialog
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -113,8 +122,17 @@ fun TorrentsScreen(
     var searchJob by remember { mutableStateOf<Job?>(null) }
     var addTorrentJob by remember { mutableStateOf<Job?>(null) }
     var addingTorrent by remember { mutableStateOf(false) }
+    var addingTorrentTitle by remember { mutableStateOf("") }
+    var addingTorrentStats by remember { mutableStateOf<TorrServerClient.TorrServerLiveStats?>(null) }
+    var addingElapsedSec by remember { mutableIntStateOf(0) }
     var activeTorrTorrent by remember { mutableStateOf<TorrServerTorrent?>(null) }
     var torrError by remember { mutableStateOf<String?>(null) }
+
+    var preloadJob by remember { mutableStateOf<Job?>(null) }
+    var preloadingFileTitle by remember { mutableStateOf<String?>(null) }
+    var preloadStats by remember { mutableStateOf<TorrServerClient.TorrServerLiveStats?>(null) }
+    var preloadElapsedSec by remember { mutableIntStateOf(0) }
+    var preloadLaunchAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     val movieItem = remember(cardId, title, originalTitle, year, mediaType) {
         if (cardId > 0) MediaItem(
@@ -211,19 +229,125 @@ fun TorrentsScreen(
         }
         addTorrentJob?.cancel()
         addTorrentJob = scope.launch {
+            addingTorrentTitle = torrent.title
+            addingTorrentStats = null
+            addingElapsedSec = 0
             addingTorrent = true
             torrError = null
+            val timerJob = launch {
+                while (isActive) {
+                    delay(1000L)
+                    addingElapsedSec += 1
+                }
+            }
             try {
                 val res = container.torrServer.addAndWaitForFiles(
                     title = torrent.title,
                     magnetOrLink = magnetOrLink,
                     posterUrl = TmdbApi.imageUrl(movieItem?.posterPath, "w300", settings),
-                    movie = movieItem
+                    movie = movieItem,
+                    onProgress = { addingTorrentStats = it }
                 )
                 res.onSuccess { activeTorrTorrent = it }
                     .onFailure { torrError = it.localizedMessage ?: "Ошибка TorrServer" }
             } finally {
+                timerJob.cancel()
                 addingTorrent = false
+            }
+        }
+    }
+
+    fun startFilePreload(torr: TorrServerTorrent, idx: Int, file: TorrServerFileStat) {
+        val selectedHash = torr.hash
+        activeTorrTorrent = null
+        preloadJob?.cancel()
+        preloadStats = null
+        preloadElapsedSec = 0
+        preloadingFileTitle = file.displayTitle
+
+        var launched = false
+        fun launchPlayback(queueItems: List<com.lampa.nativeapp.PlaybackEpisodeItem>) {
+            if (launched) return
+            launched = true
+            preloadJob?.cancel()
+            preloadingFileTitle = null
+            preloadLaunchAction = null
+            val streamUrl = queueItems[idx].streamUrl
+            if (settings.useExternalPlayer) {
+                launchExternalUri(streamUrl, "video/*")
+            } else {
+                container.activePlaybackQueue = com.lampa.nativeapp.PlaybackQueueContext(
+                    torrHash = selectedHash,
+                    items = queueItems,
+                    currentIndex = idx
+                )
+                onPlayStream(
+                    streamUrl,
+                    file.displayTitle,
+                    cardId,
+                    mediaType,
+                    file.season ?: 0,
+                    file.episode ?: 0
+                )
+            }
+        }
+
+        preloadJob = scope.launch {
+            val queueItems = torr.files.map { f ->
+                com.lampa.nativeapp.PlaybackEpisodeItem(
+                    title = f.displayTitle,
+                    streamUrl = container.torrServer.buildStreamUrl(selectedHash, f),
+                    season = f.season ?: 0,
+                    episode = f.episode ?: 0,
+                    fileIndex = f.id
+                )
+            }
+            preloadLaunchAction = { launchPlayback(queueItems) }
+
+            launch { container.torrServer.markViewed(selectedHash, file.id) }
+
+            if (!settings.torrserverPreload) {
+                launchPlayback(queueItems)
+                return@launch
+            }
+
+            val preloadDeferred = async {
+                container.torrServer.preload(selectedHash, file.id)
+            }
+            val timerJob = launch {
+                while (isActive) {
+                    delay(1000L)
+                    preloadElapsedSec += 1
+                }
+            }
+            val statsJob = launch {
+                while (isActive && !preloadDeferred.isCompleted) {
+                    val st = container.torrServer.getTorrentLiveStats(selectedHash)
+                    if (st != null) {
+                        preloadStats = st
+                        if (st.preloadSize > 0L && st.preloadedBytes >= st.preloadSize) {
+                            break
+                        }
+                    }
+                    delay(400L)
+                }
+            }
+            try {
+                while (isActive && !preloadDeferred.isCompleted && statsJob.isActive) {
+                    delay(150L)
+                }
+                if (preloadDeferred.isCompleted) {
+                    preloadDeferred.await()
+                } else {
+                    withTimeoutOrNull(450L) { preloadDeferred.await() }
+                }
+            } finally {
+                statsJob.cancel()
+                timerJob.cancel()
+                preloadDeferred.cancel()
+            }
+            if (isActive) {
+                launchPlayback(queueItems)
             }
         }
     }
@@ -465,27 +589,27 @@ fun TorrentsScreen(
     }
 
     if (addingTorrent) {
-        AlertDialog(
-            onDismissRequest = {
+        TorrentMetadataDialog(
+            torrentTitle = addingTorrentTitle,
+            stats = addingTorrentStats,
+            elapsedSeconds = addingElapsedSec,
+            onCancel = {
                 addTorrentJob?.cancel()
                 addingTorrent = false
-            },
-            title = { Text("TorrServer") },
-            text = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    CircularProgressIndicator(modifier = Modifier.size(28.dp))
-                    Text("Получаем список файлов торрента...")
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = {
-                    addTorrentJob?.cancel()
-                    addingTorrent = false
-                }) { Text("Отмена") }
+            }
+        )
+    }
+
+    preloadingFileTitle?.let { fileTitle ->
+        TorrentPreloadDialog(
+            fileTitle = fileTitle,
+            stats = preloadStats,
+            elapsedSeconds = preloadElapsedSec,
+            onLaunchNow = { preloadLaunchAction?.invoke() },
+            onCancel = {
+                preloadJob?.cancel()
+                preloadingFileTitle = null
+                preloadLaunchAction = null
             }
         )
     }
@@ -549,39 +673,7 @@ fun TorrentsScreen(
                                 }
                             },
                             modifier = Modifier.clickable {
-                                val selectedHash = torr.hash
-                                activeTorrTorrent = null
-                                scope.launch {
-                                    container.torrServer.markViewed(selectedHash, file.id)
-                                    container.torrServer.preload(selectedHash, file.id)
-                                    val queueItems = torr.files.map { f ->
-                                        com.lampa.nativeapp.PlaybackEpisodeItem(
-                                            title = f.displayTitle,
-                                            streamUrl = container.torrServer.buildStreamUrl(selectedHash, f),
-                                            season = f.season ?: 0,
-                                            episode = f.episode ?: 0,
-                                            fileIndex = f.id
-                                        )
-                                    }
-                                    val streamUrl = queueItems[idx].streamUrl
-                                    if (settings.useExternalPlayer) {
-                                        launchExternalUri(streamUrl, "video/*")
-                                    } else {
-                                        container.activePlaybackQueue = com.lampa.nativeapp.PlaybackQueueContext(
-                                            torrHash = selectedHash,
-                                            items = queueItems,
-                                            currentIndex = idx
-                                        )
-                                        onPlayStream(
-                                            streamUrl,
-                                            file.displayTitle,
-                                            cardId,
-                                            mediaType,
-                                            file.season ?: 0,
-                                            file.episode ?: 0
-                                        )
-                                    }
-                                }
+                                startFilePreload(torr, idx, file)
                             }
                         )
                     }

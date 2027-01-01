@@ -92,7 +92,13 @@ data class PrismStrings(
     val episodeNotifySubtitle: String,
     val episodeNotifyCheckNow: String,
     val exportFile: String,
-    val importFile: String
+    val importFile: String,
+    val torrentFetchingFiles: String,
+    val torrentPreloadTitle: String,
+    val torrentBufferingBuffer: String,
+    val torrentLaunchNow: String,
+    val torrentPeersLabel: String,
+    val torrentSeedersLabel: String
 )
 
 val RuStrings = PrismStrings(
@@ -183,7 +189,13 @@ val RuStrings = PrismStrings(
     episodeNotifySubtitle = "Фоновая проверка подписок каждые 6 часов",
     episodeNotifyCheckNow = "Проверить серии сейчас",
     exportFile = "Сохранить в файл",
-    importFile = "Открыть из файла"
+    importFile = "Открыть из файла",
+    torrentFetchingFiles = "Получаем список файлов торрента...",
+    torrentPreloadTitle = "Предзагрузка торрента",
+    torrentBufferingBuffer = "Буферизация потока...",
+    torrentLaunchNow = "Запустить сразу",
+    torrentPeersLabel = "Пиры",
+    torrentSeedersLabel = "Сиды"
 )
 
 val UkStrings = PrismStrings(
@@ -274,7 +286,13 @@ val UkStrings = PrismStrings(
     episodeNotifySubtitle = "Фонова перевірка підписок кожні 6 годин",
     episodeNotifyCheckNow = "Перевірити серії зараз",
     exportFile = "Зберегти у файл",
-    importFile = "Відкрити з файлу"
+    importFile = "Відкрити з файлу",
+    torrentFetchingFiles = "Отримуємо список файлів торента...",
+    torrentPreloadTitle = "Передзавантаження торента",
+    torrentBufferingBuffer = "Буферизація потоку...",
+    torrentLaunchNow = "Запустити одразу",
+    torrentPeersLabel = "Піри",
+    torrentSeedersLabel = "Сіди"
 )
 
 val EnStrings = PrismStrings(
@@ -365,7 +383,13 @@ val EnStrings = PrismStrings(
     episodeNotifySubtitle = "Background check every 6 hours for tracked shows",
     episodeNotifyCheckNow = "Check episodes now",
     exportFile = "Save to file",
-    importFile = "Load from file"
+    importFile = "Load from file",
+    torrentFetchingFiles = "Fetching torrent files...",
+    torrentPreloadTitle = "Preloading torrent",
+    torrentBufferingBuffer = "Buffering stream...",
+    torrentLaunchNow = "Play now",
+    torrentPeersLabel = "Peers",
+    torrentSeedersLabel = "Seeds"
 )
 
 fun stringsFor(langCode: String): PrismStrings = when (langCode.lowercase()) {

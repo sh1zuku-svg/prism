@@ -116,4 +116,32 @@ class RatingsAndPluginTest {
         assertEquals("Home", com.lampa.nativeapp.ui.i18n.stringsFor("en").navHome)
         assertEquals("Главная", com.lampa.nativeapp.ui.i18n.stringsFor("ru").navHome)
     }
+
+    @Test
+    fun torrServerLiveStats_parsesProgressAndStatString() {
+        val raw = """
+            {
+              "download_speed": 12582912.5,
+              "active_peers": 14,
+              "total_peers": 38,
+              "connected_seeders": 9,
+              "preloaded_bytes": 16777216,
+              "preload_size": 33554432,
+              "stat_string": "Torrent preload",
+              "stat": 2
+            }
+        """.trimIndent()
+        val obj = json.parseToJsonElement(raw) as kotlinx.serialization.json.JsonObject
+        val stats = com.lampa.nativeapp.data.remote.TorrServerClient.parseLiveStats(obj)
+        assertEquals(12582912L, stats.downloadSpeedBytesPerSec)
+        assertEquals(14, stats.activePeers)
+        assertEquals(38, stats.totalPeers)
+        assertEquals(9, stats.connectedSeeders)
+        assertEquals(16777216L, stats.preloadedBytes)
+        assertEquals(33554432L, stats.preloadSize)
+        assertEquals("Torrent preload", stats.statString)
+        assertEquals(2, stats.statCode)
+        assertEquals(50, stats.preloadPercent)
+        assertEquals(0.5f, stats.preloadFraction, 0.001f)
+    }
 }
