@@ -124,9 +124,69 @@ Lampa.Player.play({
 
 Prism launches the native **Media3 ExoPlayer + FFmpeg decoder** (or the configured external player) with next/previous episode controls populated from `playlist`.
 
+> **Offline Download Support (v1.4.0+):** When a user taps **Download** on a movie/series card (or episode/season) and chooses **Plugins**, Prism automatically intercepts the plugin's `Lampa.Player.play` / `Lampa.Player.playlist` call and routes single streams or episode playlists (direct HTTP/HTTPS video or VOD HLS `.m3u8`, including AES-128) straight into the **Download Manager**.
+
 ---
 
-### 5. CORS-Free Networking & Storage
+### 5. Native Plugin Settings (`Lampa.SettingsApi`)
+
+Plugins can register custom preferences that Prism automatically renders as native Material 3 controls (`Switch`, selection sheet, or text input) inside **Extensions & Plugins → Plugin Settings**:
+
+```js
+Lampa.SettingsApi.addComponent({
+    component: 'my_plugin',
+    name: 'My Plugin'
+});
+
+Lampa.SettingsApi.addParam({
+    component: 'my_plugin',
+    param: {
+        name: 'my_plugin_quality',
+        type: 'select', // 'toggle' | 'select' | 'input'
+        values: { '1080': '1080p', '720': '720p' },
+        default: '1080'
+    },
+    field: {
+        name: 'Preferred quality',
+        description: 'Default stream resolution'
+    },
+    onChange: function (value) {
+        Lampa.Noty.show('Quality: ' + value);
+    }
+});
+```
+
+Values are automatically persisted via `Lampa.Storage`. `removeParam({ component, param: { name } })` is also supported.
+
+---
+
+### 6. Custom Home Screen Carousels (`Lampa.ContentRows`)
+
+Plugins can push custom movie/TV carousels directly onto the Prism **Home** screen (either synchronously via `results` or asynchronously via `create(callback)`):
+
+```js
+Lampa.ContentRows.add({
+    name: 'my_picks',
+    title: 'Plugin Picks',
+    create: function (callback) {
+        callback({
+            results: [
+                {
+                    id: 435,
+                    title: 'The Green Mile',
+                    poster_path: '/8VG8fDNiy50H4FedGwdSVUPoaJe.jpg',
+                    vote_average: 8.5,
+                    method: 'movie' // or 'tv'
+                }
+            ]
+        });
+    }
+});
+```
+
+---
+
+### 7. CORS-Free Networking & Storage
 
 All HTTP calls are routed through Prism's native `OkHttpClient` (with mobile browser `User-Agent`, redirects enabled, and **no browser CORS blocks**):
 
@@ -146,7 +206,7 @@ Persistent key-value storage backed by Android `SharedPreferences`:
 
 ---
 
-### 6. Utility & Platform APIs
+### 8. Utility & Platform APIs
 
 - `Lampa.Platform.is('android')` → `true` (`tv()`, `desktop()`, `mouse()` → `false`)
 - `Lampa.Manifest` (`app_version`, `app_digital: 300`, `cub_domain: 'cub.best'`)
@@ -159,13 +219,13 @@ Persistent key-value storage backed by Android `SharedPreferences`:
 
 ## Known Limitations
 
-- **No custom HTML/CSS screens:** CSS themes, custom card layouts, and `Lampa.ContentRows` home screen injections are not rendered in the native UI. Build plugins around `.full-start__buttons`, `Lampa.Select`, `Lampa.Modal`, `Lampa.Activity` `.selector` lists, and `Lampa.Player`.
-- **Settings & Account stubs:** `Lampa.SettingsApi` does not yet generate native screens in *Settings*, and `Lampa.Account.logged()` returns `false` inside the JS sandbox (use `Lampa.Storage` for plugin settings).
+- **No custom HTML/CSS screens:** CSS themes and custom HTML card DOM layouts are not rendered directly in the native UI. Build plugins around `.full-start__buttons`, `Lampa.Select`, `Lampa.Modal`, `Lampa.Activity` `.selector` lists, `Lampa.SettingsApi`, `Lampa.ContentRows`, and `Lampa.Player`.
+- **Account stub in JS sandbox:** `Lampa.Account.logged()` returns `false` inside the JS sandbox (use native CUB Account in Prism settings, and `Lampa.Storage` for plugin settings).
 - **Debugging:** Open **Extensions & Plugins → Journal (`Журнал`)** inside Prism to inspect loaded scripts and any JS exceptions or HTTP errors.
 
 ---
 
 ## Разработка плагинов для Prism (RU / UA)
 
-- **RU:** Плагины работают в headless-движке [`PluginBridge`](../app/src/main/java/com/lampa/nativeapp/plugin/PluginBridge.kt) с реальным DOM, `$`, сетевым прокси через `OkHttpClient` (без CORS) и сохранением в `Lampa.Storage`. Чтобы кнопки и меню отобразились нативно в Material 3, добавляйте кнопки в `.full-start__buttons`, показывайте списки через `Lampa.Select.show` / `Lampa.Modal.open` / `.selector` в `Activity` и запускайте видео через `Lampa.Player.play`. Готовый шаблон: [`docs/examples/prism-hello-plugin.js`](examples/prism-hello-plugin.js). Ошибки и статус загрузки видны в **Расширения и плагины → Журнал**.
-- **UA:** Плагіни працюють у headless-рушії [`PluginBridge`](../app/src/main/java/com/lampa/nativeapp/plugin/PluginBridge.kt) з реальним DOM, `$`, мережевим проксі через `OkHttpClient` (без CORS) і збереженням у `Lampa.Storage`. Додавайте кнопки в `.full-start__buttons`, меню вибору — через `Lampa.Select.show` / `Lampa.Modal.open` / `.selector` в `Activity`, а відтворення — через `Lampa.Player.play`. Готовий приклад: [`docs/examples/prism-hello-plugin.js`](examples/prism-hello-plugin.js).
+- **RU:** Плагины работают в headless-движке [`PluginBridge`](../app/src/main/java/com/lampa/nativeapp/plugin/PluginBridge.kt) с реальным DOM, `$`, сетевым прокси через `OkHttpClient` (без CORS) и сохранением в `Lampa.Storage`. Доступны нативные кнопки в `.full-start__buttons`, меню через `Lampa.Select.show` / `Lampa.Modal.open` / `.selector` в `Activity`, нативные настройки через `Lampa.SettingsApi`, собственные подборки на Главной через `Lampa.ContentRows.add`, а вызовы `Lampa.Player.play` / `playlist` поддерживают не только плеер, но и автоматический перехват в **Менеджер загрузок** (MP4/MKV и HLS `.m3u8`). Готовый шаблон: [`docs/examples/prism-hello-plugin.js`](examples/prism-hello-plugin.js). Ошибки и статус загрузки видны в **Расширения и плагины → Журнал**.
+- **UA:** Плагіни працюють у headless-рушії [`PluginBridge`](../app/src/main/java/com/lampa/nativeapp/plugin/PluginBridge.kt) з реальним DOM, `$`, мережевим проксі через `OkHttpClient` (без CORS) і збереженням у `Lampa.Storage`. Підтримуються кнопки в `.full-start__buttons`, меню через `Lampa.Select.show` / `Lampa.Modal.open` / `.selector` в `Activity`, нативні налаштування `Lampa.SettingsApi`, добірки на Головній через `Lampa.ContentRows.add`, а виклики `Lampa.Player.play` / `playlist` також працюють із новим **Менеджером завантажень** (MP4/MKV та HLS `.m3u8`). Готовий приклад: [`docs/examples/prism-hello-plugin.js`](examples/prism-hello-plugin.js).
