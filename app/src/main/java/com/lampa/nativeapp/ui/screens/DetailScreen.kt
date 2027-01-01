@@ -2,6 +2,7 @@ package com.lampa.nativeapp.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Downloading
@@ -45,6 +47,7 @@ import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -156,6 +159,7 @@ fun DetailScreen(
     var showBookmarksSheet by remember { mutableStateOf(false) }
     var showReactionSheet by remember { mutableStateOf(false) }
     var showTrailersSheet by remember { mutableStateOf(false) }
+    var showPcCastDialog by remember { mutableStateOf(false) }
 
     var showDownloadPicker by remember { mutableStateOf(false) }
     var downloadTargetSeason by remember { mutableStateOf<Int?>(null) }
@@ -1257,6 +1261,139 @@ fun DetailScreen(
             }
         )
     }
+
+    if (showPcCastDialog && detail != null) {
+        val d = detail!!
+        DetailPcCastDialog(
+            container = container,
+            item = d.item,
+            onOpenTorrents = {
+                showPcCastDialog = false
+                onOpenTorrents(d.item.mediaType, d.item.id, d.item.title, d.item.originalTitle, d.item.year)
+            },
+            onDismiss = { showPcCastDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun DetailPcCastDialog(
+    container: AppContainer,
+    item: com.lampa.nativeapp.data.model.MediaItem,
+    onOpenTorrents: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var scanning by remember { mutableStateOf(true) }
+    var targets by remember { mutableStateOf<List<com.lampa.nativeapp.data.remote.LanDesktopTarget>>(emptyList()) }
+    var matchingTorrents by remember { mutableStateOf<List<com.lampa.nativeapp.data.model.TorrServerTorrent>>(emptyList()) }
+    var manualIp by remember { mutableStateOf("") }
+    var selectedTargetIp by remember { mutableStateOf("") }
+    var selectedTargetPort by remember { mutableIntStateOf(8195) }
+    var sending by remember { mutableStateOf(false) }
+
+    LaunchedEffect(item.id) {
+        scanning = true
+        targets = com.lampa.nativeapp.data.remote.LanCastClient.discoverDesktops()
+        if (targets.isNotEmpty()) {
+            selectedTargetIp = targets.first().ip
+            selectedTargetPort = targets.first().port
+        }
+        val all = runCatching { container.torrServer.listTorrents() }.getOrDefault(emptyList())
+        val titleLow = item.title.lowercase()
+        val origLow = item.originalTitle.lowercase()
+        val filtered = all.filter { t ->
+            val low = t.title.lowercase()
+            (titleLow.isNotBlank() && low.contains(titleLow)) || (origLow.isNotBlank() && low.contains(origLow))
+        }
+        matchingTorrents = filtered.ifEmpty { all.take(5) }
+        scanning = false
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Отправить на ПК") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (scanning) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                        Text("Поиск ПК и торрентов...")
+                    }
+                } else {
+                    if (targets.isNotEmpty()) {
+                        Text("Найденные ПК:", style = MaterialTheme.typography.labelMedium)
+                        targets.forEach { t ->
+                            FilterChip(
+                                selected = selectedTargetIp == t.ip,
+                                onClick = { selectedTargetIp = t.ip; selectedTargetPort = t.port },
+                                label = { Text("${t.name} (${t.ip})") }
+                            )
+                        }
+                    } else {
+                        Text("ПК не найден автоматически. Введите IP вручную:", style = MaterialTheme.typography.bodySmall)
+                    }
+
+                    OutlinedTextField(
+                        value = manualIp,
+                        onValueChange = { manualIp = it },
+                        label = { Text("IP-адрес ПК (если не найден)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    if (matchingTorrents.isEmpty()) {
+                        Text(
+                            "В TorrServer пока нет добавленных торрентов для этого фильма. Откройте «Торренты», выберите раздачу — и в плеере нажмите значок ПК.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    } else {
+                        Text("Выберите файл для запуска на ПК:", style = MaterialTheme.typography.labelMedium)
+                        matchingTorrents.take(3).forEach { torr ->
+                            val firstFile = torr.files.firstOrNull()
+                            if (firstFile != null) {
+                                Button(
+                                    enabled = !sending && (selectedTargetIp.isNotBlank() || manualIp.isNotBlank()),
+                                    onClick = {
+                                        val targetIp = manualIp.trim().ifBlank { selectedTargetIp }.substringBefore(':')
+                                        val targetPort = manualIp.trim().substringAfter(':', "").toIntOrNull() ?: selectedTargetPort
+                                        sending = true
+                                        scope.launch {
+                                            val url = container.torrServer.buildStreamUrl(torr.hash, firstFile)
+                                            val ok = com.lampa.nativeapp.data.remote.LanCastClient.sendToDesktop(
+                                                targetIp, targetPort, url,
+                                                "${item.title} • ${firstFile.displayTitle}",
+                                                item.id, item.mediaType, firstFile.season ?: 0, firstFile.episode ?: 0, torr.hash
+                                            )
+                                            sending = false
+                                            if (ok) {
+                                                Toast.makeText(context, "Запущено на ПК!", Toast.LENGTH_SHORT).show()
+                                                onDismiss()
+                                            } else {
+                                                Toast.makeText(context, "Не удалось подключиться к $targetIp:$targetPort", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Rounded.Computer, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(firstFile.displayTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onOpenTorrents) { Text("Открыть торренты") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Закрыть") }
+        }
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

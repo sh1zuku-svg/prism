@@ -28,6 +28,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -989,7 +990,7 @@ fun PlayerScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Row {
+                    Row(modifier = Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState())) {
                         if (queueItems.size > 1) {
                             IconButton(onClick = { showEpisodesDialog = true }) {
                                 Icon(Icons.Rounded.PlaylistPlay, contentDescription = "Серии", tint = Color.White)
@@ -1031,6 +1032,9 @@ fun PlayerScreen(
                             hudFeedbackText = "${strings.aspectMode}: $label"
                         }) {
                             Icon(Icons.Rounded.AspectRatio, contentDescription = strings.aspectMode, tint = Color.White)
+                        }
+                        IconButton(onClick = { showPcCastDialog = true }) {
+                            Icon(Icons.Rounded.Computer, contentDescription = "Отправить на ПК", tint = Color.White)
                         }
                         IconButton(onClick = { castStreamToTv() }) {
                             Icon(Icons.Rounded.Cast, contentDescription = strings.castToTv, tint = Color.White)

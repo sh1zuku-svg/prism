@@ -2,6 +2,16 @@
 
 All notable changes in **Prism** (formerly *Lampa Native*) are documented here and automatically rendered inside the app update dialog and GitHub Releases.
 
+## [v1.5.1]
+### English
+- **Send to PC Button Fixed in Player & Added to Movie Details:** Restored the missing **Send to PC** (`Computer`) icon in the player's top bar with horizontal scrolling so icons never clip on narrow screens, and added a dedicated **На ПК** button on movie/series detail pages.
+
+### Українська
+- **Кнопка «Надіслати на ПК» у плеєрі та на сторінці фільму:** Повернуто іконку комп'ютера у верхню панель плеєра з горизонтальною прокруткою та додано кнопку **На ПК** на сторінку деталей фільму/серіалу.
+
+### Русский
+- **Кнопка «Отправить на ПК» в плеере и на странице деталей фильма:** Исправлена кнопка компьютера в верхней панели плеера (плюс горизонтальная прокрутка панели, чтобы иконки не обрезались на узких экранах) и добавлена кнопка **На ПК** на страницу деталей фильма/сериала.
+
 ## [v1.5.0]
 ### English
 - **Play on PC (Wi-Fi LAN Cast):** Added automatic local network discovery (`LanCastClient`) and an **Отправить на ПК** button in the player top bar to hand off any stream directly to **Prism Desktop** on the same Wi-Fi (or via manual IP).
