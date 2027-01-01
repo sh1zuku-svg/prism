@@ -21,6 +21,7 @@ object LampaRoutes {
     const val NOTICES = "notices"
     const val ACHIEVEMENTS = "achievements"
     const val MY_TORRENTS = "mytorrents"
+    const val DOWNLOADS = "downloads"
     const val ACCOUNT = "account"
     const val EXTENSIONS = "extensions"
     const val SETTINGS = "settings"

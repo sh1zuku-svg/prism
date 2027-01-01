@@ -11,6 +11,7 @@ import com.lampa.nativeapp.data.remote.TorrServerClient
 import com.lampa.nativeapp.data.remote.TorrentParserClient
 import com.lampa.nativeapp.data.repository.LampaRepository
 import com.lampa.nativeapp.plugin.PluginBridge
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -77,6 +78,10 @@ class LampaApplication : Application(), coil.ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            val enabled = container.settingsRepository.currentSettings().episodeNotificationsEnabled
+            com.lampa.nativeapp.worker.EpisodeCheckWorker.schedule(this@LampaApplication, enabled)
+        }
     }
 
     override fun newImageLoader(): coil.ImageLoader {

@@ -137,9 +137,10 @@ data class AppSettings(
     val lockSettingsWithPin: Boolean = false,
     val lockExtensionsWithPin: Boolean = false,
 
-    // Updates
+    // Updates & Notifications
     val autoCheckUpdates: Boolean = true,
     val skippedUpdateTag: String = "",
+    val episodeNotificationsEnabled: Boolean = true,
 
     // Menu & Home Row Ordering
     val hiddenMenuIds: List<String> = emptyList(),

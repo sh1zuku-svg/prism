@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AssistChip
@@ -193,6 +194,7 @@ fun DetailScreen(
         }
     }
 
+    val strings = com.lampa.nativeapp.ui.i18n.LocalStrings.current
     if (loading) {
         Scaffold(
             topBar = {
@@ -200,12 +202,12 @@ fun DetailScreen(
                     title = {},
                     navigationIcon = {
                         IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back)
                         }
                     }
                 )
             }
-        ) { p -> Box(Modifier.padding(p)) { LoadingCenter() } }
+        ) { p -> com.lampa.nativeapp.ui.components.DetailScreenSkeleton(Modifier.padding(p)) }
         return
     }
 
@@ -217,7 +219,7 @@ fun DetailScreen(
                     title = {},
                     navigationIcon = {
                         IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back)
                         }
                     }
                 )
@@ -233,7 +235,7 @@ fun DetailScreen(
                     title = { Text(d.item.title) },
                     navigationIcon = {
                         IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back)
                         }
                     }
                 )
@@ -291,13 +293,47 @@ fun DetailScreen(
         }
     }
 
+    fun shareCard() {
+        val shareText = buildString {
+            append(d.item.title)
+            if (d.item.year.isNotBlank()) append(" (${d.item.year})")
+            if (d.item.voteAverage > 0.0) {
+                append("\nTMDB ${String.format(Locale.US, "%.1f", d.item.voteAverage)}")
+            }
+            extRatings?.imdbRating?.let { append(" • IMDb $it") }
+            extRatings?.kpRating?.let { append(" • КП $it") }
+            if (d.item.overview.isNotBlank()) {
+                append("\n\n")
+                append(d.item.overview.take(220))
+                if (d.item.overview.length > 220) append("...")
+            }
+            append("\n\nhttps://www.themoviedb.org/${mediaType.apiValue}/$id")
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, d.item.title)
+            putExtra(Intent.EXTRA_TEXT, shareText)
+        }
+        runCatching {
+            context.startActivity(Intent.createChooser(intent, strings.share))
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(d.item.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back)
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { shareCard() }) {
+                        Icon(
+                            Icons.Rounded.Share,
+                            contentDescription = strings.share
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(

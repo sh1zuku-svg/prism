@@ -115,7 +115,8 @@ class MainActivity : ComponentActivity() {
                 LampaTheme(
                     themeMode = AppSettings().themeMode,
                     useDynamicColor = AppSettings().useDynamicColor,
-                    accentPalette = AppSettings().accentPalette
+                    accentPalette = AppSettings().accentPalette,
+                    appLanguage = AppSettings().appLanguage
                 ) {
                     LoadingCenter()
                 }
@@ -123,7 +124,8 @@ class MainActivity : ComponentActivity() {
                 LampaTheme(
                     themeMode = effectiveSettings.themeMode,
                     useDynamicColor = effectiveSettings.useDynamicColor,
-                    accentPalette = effectiveSettings.accentPalette
+                    accentPalette = effectiveSettings.accentPalette,
+                    appLanguage = effectiveSettings.appLanguage
                 ) {
                     LampaRootApp(
                         container = container,
@@ -317,15 +319,21 @@ private fun LampaRootApp(
         }
     }
 
-    val topLevelTabs = listOf(
-        Triple(LampaRoutes.HOME, "Главная", Icons.Rounded.Home),
-        Triple(LampaRoutes.CATALOG, "Каталог", Icons.Rounded.GridView),
-        Triple(LampaRoutes.SEARCH, "Поиск", Icons.Rounded.Search),
-        Triple(LampaRoutes.BOOKMARKS, "Закладки", Icons.Rounded.Bookmark),
-        Triple(LampaRoutes.MORE, "Ещё", Icons.Rounded.Menu)
-    )
+    val strings = com.lampa.nativeapp.ui.i18n.LocalStrings.current
+    val isExpandedScreen = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 700
+    val topLevelTabs = remember(strings) {
+        listOf(
+            Triple(LampaRoutes.HOME, strings.navHome, Icons.Rounded.Home),
+            Triple(LampaRoutes.CATALOG, strings.navCatalog, Icons.Rounded.GridView),
+            Triple(LampaRoutes.SEARCH, strings.navSearch, Icons.Rounded.Search),
+            Triple(LampaRoutes.BOOKMARKS, strings.navBookmarks, Icons.Rounded.Bookmark),
+            Triple(LampaRoutes.MORE, strings.navMore, Icons.Rounded.Menu)
+        )
+    }
 
-    val showBottomBar = currentRoute in topLevelTabs.map { it.first }
+    val showBottomBar = remember(currentRoute) {
+        topLevelTabs.any { it.first == currentRoute }
+    }
 
     val startDestination = remember(initialStartPage) {
         when (initialStartPage) {
@@ -340,7 +348,7 @@ private fun LampaRootApp(
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
-            if (showBottomBar) {
+            if (showBottomBar && !isExpandedScreen) {
                 NavigationBar {
                     topLevelTabs.forEach { (route, label, icon) ->
                         NavigationBarItem(
@@ -363,11 +371,11 @@ private fun LampaRootApp(
         }
     ) { padding ->
         val bottomPad = padding.calculateBottomPadding()
-        Box(
+        androidx.compose.foundation.layout.Row(
             modifier = Modifier
                 .fillMaxSize()
                 .then(
-                    if (showBottomBar) {
+                    if (showBottomBar && !isExpandedScreen) {
                         Modifier
                             .padding(bottom = bottomPad)
                             .consumeWindowInsets(WindowInsets(bottom = bottomPad))
@@ -376,10 +384,33 @@ private fun LampaRootApp(
                     }
                 )
         ) {
-            NavHost(
-                navController = navController,
-                startDestination = startDestination
-            ) {
+            if (showBottomBar && isExpandedScreen) {
+                androidx.compose.material3.NavigationRail {
+                    topLevelTabs.forEach { (route, label, icon) ->
+                        androidx.compose.material3.NavigationRailItem(
+                            selected = currentRoute == route,
+                            onClick = {
+                                navController.navigate(route) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        saveState = true
+                                    }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            icon = { Icon(icon, contentDescription = label) },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+            }
+            Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                NavHost(
+                    navController = navController,
+                    startDestination = startDestination,
+                    enterTransition = { androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)) },
+                    exitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(150)) }
+                ) {
                 composable(LampaRoutes.HOME) {
                     HomeScreen(
                         container = container,
@@ -436,9 +467,21 @@ private fun LampaRootApp(
                         onOpenNotices = { navController.navigate(LampaRoutes.NOTICES) },
                         onOpenAchievements = { navController.navigate(LampaRoutes.ACHIEVEMENTS) },
                         onOpenMyTorrents = { navController.navigate(LampaRoutes.MY_TORRENTS) },
+                        onOpenDownloads = { navController.navigate(LampaRoutes.DOWNLOADS) },
                         onOpenAccount = { navController.navigate(LampaRoutes.ACCOUNT) },
                         onOpenExtensions = { navigateProtected(LampaRoutes.EXTENSIONS) },
                         onOpenSettings = { navigateProtected(LampaRoutes.SETTINGS) }
+                    )
+                }
+
+                composable(LampaRoutes.DOWNLOADS) {
+                    com.lampa.nativeapp.ui.screens.DownloadsScreen(
+                        onBack = { navController.popBackStack() },
+                        onPlayLocal = { uri, title ->
+                            LampaRoutes.player(uri, title)?.let { route ->
+                                navController.navigate(route)
+                            }
+                        }
                     )
                 }
 
@@ -700,6 +743,7 @@ private fun LampaRootApp(
                 composable(LampaRoutes.SETTINGS) {
                     SettingsScreen(container = container, onBack = { navController.popBackStack() })
                 }
+            }
             }
         }
     }

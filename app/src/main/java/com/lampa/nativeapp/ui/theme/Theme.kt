@@ -133,6 +133,7 @@ fun LampaTheme(
     themeMode: ThemeMode,
     useDynamicColor: Boolean,
     accentPalette: AccentPalette,
+    appLanguage: String = "ru",
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -177,10 +178,15 @@ fun LampaTheme(
         }
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = LampaTypography,
-        shapes = LampaShapes,
-        content = content
-    )
+    val strings = com.lampa.nativeapp.ui.i18n.stringsFor(appLanguage)
+    androidx.compose.runtime.CompositionLocalProvider(
+        com.lampa.nativeapp.ui.i18n.LocalStrings provides strings
+    ) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = LampaTypography,
+            shapes = LampaShapes,
+            content = content
+        )
+    }
 }

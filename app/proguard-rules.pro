@@ -35,8 +35,12 @@
 -keep class * extends androidx.room.RoomDatabase
 -dontwarn androidx.room.paging.**
 
-# Home screen Glance / AppWidgetProvider
+# Home screen Glance / AppWidgetProvider & WorkManager Workers
 -keep class com.lampa.nativeapp.widget.** { *; }
+-keep class com.lampa.nativeapp.worker.** { *; }
+-keep class * extends androidx.work.ListenableWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
 
 # OkHttp / Coil
 -dontwarn okhttp3.**

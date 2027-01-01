@@ -85,4 +85,35 @@ class RatingsAndPluginTest {
         assertEquals("Серия 1", playlist[0].title)
         assertEquals(1, playlist[0].episode)
     }
+
+    @Test
+    fun pluginBridgeParser_parsesSettingsAndContentRowsAndStrings() {
+        val settings = PluginBridgeParser.parseSettings(
+            """[{
+                "id":"online_mod",
+                "name":"Онлайн",
+                "params":[
+                    {"name":"online_balanser","title":"Балансер","description":"Источник","type":"select","value":"rezka","values":{"rezka":"HDRezka","kodik":"Kodik"}},
+                    {"name":"online_hls","title":"HLS","type":"toggle","value":"true"}
+                ]
+            }]""",
+            json
+        )
+        assertEquals(1, settings.size)
+        assertEquals(2, settings[0].params.size)
+        assertEquals("HDRezka", settings[0].params[0].values["rezka"])
+        assertEquals("true", settings[0].params[1].value)
+
+        val rows = PluginBridgeParser.parseContentRows(
+            """[{"id":"top_custom","title":"Выбор плагина","items":[{"id":435,"title":"Зелёная миля","vote_average":8.6,"type":"movie"}]}]""",
+            json
+        )
+        assertEquals(1, rows.size)
+        assertEquals("plugin_top_custom", rows[0].id)
+        assertEquals("Зелёная миля", rows[0].items[0].title)
+
+        assertEquals("Головна", com.lampa.nativeapp.ui.i18n.stringsFor("uk").navHome)
+        assertEquals("Home", com.lampa.nativeapp.ui.i18n.stringsFor("en").navHome)
+        assertEquals("Главная", com.lampa.nativeapp.ui.i18n.stringsFor("ru").navHome)
+    }
 }

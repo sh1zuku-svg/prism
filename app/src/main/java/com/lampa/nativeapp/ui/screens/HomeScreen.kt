@@ -91,6 +91,8 @@ fun HomeScreen(
     val settings by container.settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
     val continueItems by container.repository.observeContinueWatching().collectAsState(initial = emptyList())
     val account by container.settingsRepository.accountFlow.collectAsState(initial = com.lampa.nativeapp.data.model.CubAccount())
+    val pluginHomeRows by container.pluginBridge.pluginHomeRows.collectAsState()
+    val strings = com.lampa.nativeapp.ui.i18n.LocalStrings.current
 
     var rows by remember { mutableStateOf<List<ContentRow>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
@@ -180,9 +182,9 @@ fun HomeScreen(
                 .padding(innerPadding)
         ) {
             when {
-                isLoading && rows.isEmpty() -> LoadingCenter("Загружаем фильмы и сериалы...")
+                isLoading && rows.isEmpty() -> com.lampa.nativeapp.ui.components.HomeScreenSkeleton()
                 errorMsg != null && rows.isEmpty() -> EmptyOrErrorState(
-                    title = "Нет подключения",
+                    title = strings.noConnection,
                     subtitle = errorMsg.orEmpty(),
                     isError = true,
                     onRetry = { scope.launch { loadData(refresh = false) } }
@@ -219,13 +221,23 @@ fun HomeScreen(
                                 MediaCarouselRow(
                                     row = ContentRow(
                                         id = "continue_watch",
-                                        title = "Продолжить просмотр",
+                                        title = strings.continueWatching,
                                         items = continueItems,
                                         iconType = RowIconType.CONTINUE,
                                         hasMore = false
                                     ),
                                     settings = settings,
                                     onItemClick = { onOpenDetail(it.mediaType, it.id) }
+                                )
+                            }
+                        }
+
+                        if (pluginHomeRows.isNotEmpty()) {
+                            items(pluginHomeRows, key = { it.id }, contentType = { "row" }) { pRow ->
+                                MediaCarouselRow(
+                                    row = pRow,
+                                    settings = settings,
+                                    onItemClick = { item -> onOpenDetail(item.mediaType, item.id) }
                                 )
                             }
                         }

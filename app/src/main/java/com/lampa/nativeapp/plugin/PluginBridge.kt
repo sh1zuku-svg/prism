@@ -69,6 +69,23 @@ data class PluginPlayRequest(
     val playlist: List<PlaybackEpisodeItem> = emptyList()
 )
 
+@Immutable
+data class PluginSettingParam(
+    val name: String,
+    val title: String,
+    val description: String = "",
+    val type: String = "toggle", // toggle | select | input
+    val value: String = "",
+    val values: Map<String, String> = emptyMap()
+)
+
+@Immutable
+data class PluginSettingComponent(
+    val id: String,
+    val name: String,
+    val params: List<PluginSettingParam>
+)
+
 internal object PluginBridgeParser {
     fun parseActions(cardKey: String, actionsJson: String, json: Json): List<PluginActionItem> {
         return runCatching {
@@ -126,13 +143,92 @@ internal object PluginBridgeParser {
             }
         }.getOrDefault(emptyList())
     }
+
+    fun parseSettings(settingsJson: String, json: Json): List<PluginSettingComponent> {
+        if (settingsJson.isBlank()) return emptyList()
+        return runCatching {
+            val arr = json.parseToJsonElement(settingsJson).jsonArray
+            arr.mapNotNull { compEl ->
+                val cObj = compEl.jsonObject
+                val id = cObj["id"]?.jsonPrimitive?.content.orEmpty().trim()
+                val name = cObj["name"]?.jsonPrimitive?.content.orEmpty().trim().ifBlank { id }
+                val paramsArr = cObj["params"]?.jsonArray ?: return@mapNotNull null
+                val params = paramsArr.mapNotNull { pEl ->
+                    val pObj = pEl.jsonObject
+                    val pName = pObj["name"]?.jsonPrimitive?.content.orEmpty().trim()
+                    if (pName.isBlank()) return@mapNotNull null
+                    val pTitle = pObj["title"]?.jsonPrimitive?.content.orEmpty().trim().ifBlank { pName }
+                    val pDesc = pObj["description"]?.jsonPrimitive?.content.orEmpty().trim()
+                    val pType = pObj["type"]?.jsonPrimitive?.content.orEmpty().trim().ifBlank { "toggle" }
+                    val pVal = pObj["value"]?.jsonPrimitive?.content.orEmpty()
+                    val valuesMap = runCatching {
+                        pObj["values"]?.jsonObject?.mapValues { it.value.jsonPrimitive.content }.orEmpty()
+                    }.getOrDefault(emptyMap())
+                    PluginSettingParam(
+                        name = pName,
+                        title = pTitle,
+                        description = pDesc,
+                        type = pType,
+                        value = pVal,
+                        values = valuesMap
+                    )
+                }
+                if (id.isBlank() || params.isEmpty()) null
+                else PluginSettingComponent(id = id, name = name, params = params)
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun parseContentRows(rowsJson: String, json: Json): List<com.lampa.nativeapp.data.model.ContentRow> {
+        if (rowsJson.isBlank()) return emptyList()
+        return runCatching {
+            val arr = json.parseToJsonElement(rowsJson).jsonArray
+            arr.mapNotNull { rowEl ->
+                val rObj = rowEl.jsonObject
+                val id = rObj["id"]?.jsonPrimitive?.content.orEmpty().trim()
+                val title = rObj["title"]?.jsonPrimitive?.content.orEmpty().trim()
+                val itemsArr = rObj["items"]?.jsonArray ?: return@mapNotNull null
+                val items = itemsArr.mapNotNull { itEl ->
+                    val mObj = itEl.jsonObject
+                    val cardId = mObj["id"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
+                    val mTitle = mObj["title"]?.jsonPrimitive?.content.orEmpty().ifBlank { return@mapNotNull null }
+                    val mType = if (mObj["type"]?.jsonPrimitive?.content == "tv") {
+                        com.lampa.nativeapp.data.model.MediaType.TV
+                    } else {
+                        com.lampa.nativeapp.data.model.MediaType.MOVIE
+                    }
+                    com.lampa.nativeapp.data.model.MediaItem(
+                        id = cardId,
+                        title = mTitle,
+                        originalTitle = mObj["original_title"]?.jsonPrimitive?.content.orEmpty(),
+                        overview = mObj["overview"]?.jsonPrimitive?.content.orEmpty(),
+                        posterPath = mObj["poster_path"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
+                        backdropPath = mObj["backdrop_path"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
+                        releaseDate = mObj["release_date"]?.jsonPrimitive?.content.orEmpty(),
+                        voteAverage = mObj["vote_average"]?.jsonPrimitive?.content?.toDoubleOrNull() ?: 0.0,
+                        mediaType = mType,
+                        source = "plugin"
+                    )
+                }
+                if (id.isBlank() || title.isBlank() || items.isEmpty()) null
+                else com.lampa.nativeapp.data.model.ContentRow(
+                    id = "plugin_$id",
+                    title = title,
+                    items = items,
+                    source = "plugin",
+                    iconType = com.lampa.nativeapp.data.model.RowIconType.STAR,
+                    hasMore = false
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
 }
 
 /**
  * Hybrid headless WebView runtime implementing core Lampa JS APIs over real Chromium DOM
  * (`window.Lampa`, `$`, `Lampa.Reguest`, `Lampa.Select`, `Lampa.Modal`, `Lampa.Activity`,
- * `Lampa.Storage` persisted to SharedPreferences, `Lampa.Player`) and routing JS actions,
- * selection sheets, and playback playlists to native Jetpack Compose UI.
+ * `Lampa.SettingsApi`, `Lampa.ContentRows`, `Lampa.Storage`, `Lampa.Player`) and routing
+ * JS actions, settings, content rows, selection sheets, and playback playlists to native UI.
  */
 class PluginBridge(
     private val context: Context,
@@ -160,6 +256,12 @@ class PluginBridge(
     private val _activeModal = MutableStateFlow<PluginUiModal?>(null)
     val activeModal: StateFlow<PluginUiModal?> = _activeModal.asStateFlow()
 
+    private val _pluginSettings = MutableStateFlow<List<PluginSettingComponent>>(emptyList())
+    val pluginSettings: StateFlow<List<PluginSettingComponent>> = _pluginSettings.asStateFlow()
+
+    private val _pluginHomeRows = MutableStateFlow<List<com.lampa.nativeapp.data.model.ContentRow>>(emptyList())
+    val pluginHomeRows: StateFlow<List<com.lampa.nativeapp.data.model.ContentRow>> = _pluginHomeRows.asStateFlow()
+
     private val _playRequests = MutableSharedFlow<PluginPlayRequest>(extraBufferCapacity = 8)
     val playRequests: SharedFlow<PluginPlayRequest> = _playRequests.asSharedFlow()
 
@@ -178,6 +280,8 @@ class PluginBridge(
         loadedUrls = cleaned
         _cardActionsByKey.value = emptyMap()
         _activeModal.value = null
+        _pluginSettings.value = emptyList()
+        _pluginHomeRows.value = emptyList()
 
         if (cleaned.isEmpty()) {
             _loadedPluginCount.value = 0
@@ -238,6 +342,14 @@ class PluginBridge(
         val safe = JSONObject.quote(modalId)
         mainHandler.post {
             evalJs("window.__prismModalClose && window.__prismModalClose($safe);")
+        }
+    }
+
+    fun updatePluginSetting(paramName: String, value: String) {
+        val safeName = JSONObject.quote(paramName)
+        val safeVal = JSONObject.quote(value)
+        mainHandler.post {
+            evalJs("window.__prismUpdateSetting && window.__prismUpdateSetting($safeName, $safeVal);")
         }
     }
 
@@ -1149,7 +1261,111 @@ class PluginBridge(
                     update: noop
                 }),
                 Settings: makeSafeProxy({ listener: makeEmitter(), main: noop }),
-                SettingsApi: makeSafeProxy({ addComponent: noop, addParam: noop, removeParam: noop }),
+                SettingsApi: (function() {
+                    var _comps = {};
+                    var _compOrder = [];
+                    var _onChanges = {};
+                    var _syncTimer = null;
+
+                    function ensureComp(id, name) {
+                        if (!_comps[id]) {
+                            _comps[id] = { id: id, name: name || id, params: [] };
+                            _compOrder.push(id);
+                        } else if (name) {
+                            _comps[id].name = name;
+                        }
+                        return _comps[id];
+                    }
+
+                    function scheduleSync() {
+                        if (_syncTimer) clearTimeout(_syncTimer);
+                        _syncTimer = setTimeout(function() {
+                            if (!window.NativeBridge) return;
+                            var payload = _compOrder.map(function(cid) {
+                                var c = _comps[cid];
+                                return {
+                                    id: c.id,
+                                    name: c.name,
+                                    params: c.params.map(function(p) {
+                                        var cur = Storage.get(p.name, p.defaultVal);
+                                        return {
+                                            name: p.name,
+                                            title: p.title,
+                                            description: p.description,
+                                            type: p.type,
+                                            value: String(cur === undefined || cur === null ? '' : cur),
+                                            values: p.values || {}
+                                        };
+                                    })
+                                };
+                            }).filter(function(c) { return c.params.length > 0; });
+                            NativeBridge.onPluginSettings(JSON.stringify(payload));
+                        }, 80);
+                    }
+
+                    window.__prismUpdateSetting = function(name, strVal) {
+                        var foundParam = null;
+                        _compOrder.forEach(function(cid) {
+                            _comps[cid].params.forEach(function(p) {
+                                if (p.name === name) foundParam = p;
+                            });
+                        });
+                        var typedVal = strVal;
+                        if (foundParam && foundParam.type === 'toggle') {
+                            typedVal = (strVal === 'true' || strVal === '1');
+                        }
+                        Storage.set(name, typedVal);
+                        if (_onChanges[name]) {
+                            try { _onChanges[name](typedVal); }
+                            catch(e) { if (window.NativeBridge) NativeBridge.onLog('SettingsApi(' + name + '): ' + e.message); }
+                        }
+                        scheduleSync();
+                    };
+
+                    return makeSafeProxy({
+                        addComponent: function(cfg) {
+                            var c = cfg || {};
+                            if (c.component) {
+                                ensureComp(String(c.component), String(c.name || c.component));
+                                scheduleSync();
+                            }
+                        },
+                        addParam: function(cfg) {
+                            var o = cfg || {};
+                            var cid = String(o.component || 'plugins');
+                            var p = o.param || {};
+                            var f = o.field || {};
+                            var pName = String(p.name || '');
+                            if (!pName) return;
+                            var comp = ensureComp(cid, cid);
+                            var valuesMap = {};
+                            if (p.values && typeof p.values === 'object') {
+                                Object.keys(p.values).forEach(function(k) {
+                                    valuesMap[String(k)] = String(p.values[k]);
+                                });
+                            }
+                            var pObj = {
+                                name: pName,
+                                title: String(f.name || pName),
+                                description: String(f.description || ''),
+                                type: String(p.type || 'toggle'),
+                                defaultVal: p.default !== undefined ? p.default : '',
+                                values: valuesMap
+                            };
+                            comp.params = comp.params.filter(function(x) { return x.name !== pName; });
+                            comp.params.push(pObj);
+                            if (typeof o.onChange === 'function') _onChanges[pName] = o.onChange;
+                            scheduleSync();
+                        },
+                        removeParam: function(cfg) {
+                            var o = cfg || {};
+                            if (o.component && _comps[o.component] && o.param && o.param.name) {
+                                _comps[o.component].params = _comps[o.component].params.filter(function(x) { return x.name !== o.param.name; });
+                                scheduleSync();
+                            }
+                        }
+                    });
+                })(),
                 Params: makeSafeProxy({ listener: makeEmitter(), values: {}, select: noop, trigger: noop }),
                 Controller: makeSafeProxy({
                     add: noop, toggle: noop, collectionSet: noop, collectionAppend: noop,
@@ -1254,7 +1470,49 @@ class PluginBridge(
                 Bell: makeSafeProxy({ push: noop }),
                 Layer: makeSafeProxy({ update: noop, visible: noop }),
                 Background: makeSafeProxy({ change: noop, immediately: noop }),
-                ContentRows: makeSafeProxy({ add: noop }),
+                ContentRows: (function() {
+                    var _rows = [];
+                    function emitRows() {
+                        if (!window.NativeBridge) return;
+                        var serialized = _rows.filter(function(r) { return r.items && r.items.length > 0; });
+                        NativeBridge.onContentRows(JSON.stringify(serialized));
+                    }
+                    function mapCard(it) {
+                        if (!it || !it.id) return null;
+                        return {
+                            id: Number(it.id),
+                            title: String(it.title || it.name || ''),
+                            original_title: String(it.original_title || it.original_name || ''),
+                            overview: String(it.overview || ''),
+                            poster_path: String(it.poster_path || ''),
+                            backdrop_path: String(it.backdrop_path || ''),
+                            release_date: String(it.release_date || it.first_air_date || ''),
+                            vote_average: Number(it.vote_average || 0),
+                            type: (it.name && !it.title) || it.first_air_date || it.method === 'tv' ? 'tv' : 'movie'
+                        };
+                    }
+                    return makeSafeProxy({
+                        add: function(cfg) {
+                            var r = cfg || {};
+                            var rowId = String(r.name || nextId('row_'));
+                            var rowTitle = String(r.title || rowId);
+                            var entry = { id: rowId, title: rowTitle, items: [] };
+                            _rows.push(entry);
+                            if (Array.isArray(r.results)) {
+                                entry.items = r.results.map(mapCard).filter(Boolean);
+                                emitRows();
+                            } else if (typeof r.create === 'function') {
+                                try {
+                                    r.create(function(res) {
+                                        var arr = Array.isArray(res) ? res : (res && Array.isArray(res.results) ? res.results : []);
+                                        entry.items = arr.map(mapCard).filter(Boolean);
+                                        emitRows();
+                                    });
+                                } catch(e) {}
+                            }
+                        }
+                    });
+                })(),
                 ParentalControl: makeSafeProxy({ query: function(ok) { if (ok) ok(); } }),
                 PlayerIPTV: makeSafeProxy({ redrawChannel: noop }),
                 DB: function() { return makeSafeProxy({ openDatabase: noop, get: function(){ return Promise.resolve(null); }, set: function(){ return Promise.resolve(); } }); },
@@ -1309,6 +1567,16 @@ class PluginBridge(
                 options = opts,
                 message = message
             )
+        }
+
+        @JavascriptInterface
+        fun onPluginSettings(settingsJson: String) {
+            _pluginSettings.value = PluginBridgeParser.parseSettings(settingsJson, json)
+        }
+
+        @JavascriptInterface
+        fun onContentRows(rowsJson: String) {
+            _pluginHomeRows.value = PluginBridgeParser.parseContentRows(rowsJson, json)
         }
 
         @JavascriptInterface

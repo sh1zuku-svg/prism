@@ -30,9 +30,11 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BookmarkAdded
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.DynamicFeed
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Extension
@@ -108,26 +110,29 @@ fun MoreMenuScreen(
     onOpenNotices: () -> Unit,
     onOpenAchievements: () -> Unit,
     onOpenMyTorrents: () -> Unit,
+    onOpenDownloads: () -> Unit,
     onOpenAccount: () -> Unit,
     onOpenExtensions: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
+    val strings = com.lampa.nativeapp.ui.i18n.LocalStrings.current
     val settings by container.settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
     val allEntries = listOf(
-        MenuEntry("account", "Аккаунт CUB и профили", "Синхронизация закладок и таймкодов", Icons.Rounded.AccountCircle, onOpenAccount),
-        MenuEntry("extensions", "Расширения и плагины", "Каталог плагинов CUB и свои JS-скрипты", Icons.Rounded.Extension, onOpenExtensions),
-        MenuEntry("settings", "Настройки", "Material You, TMDB, Парсер, TorrServer, Плеер", Icons.Rounded.Settings, onOpenSettings),
-        MenuEntry("mytorrents", "Мои торренты", "Торренты на TorrServer", Icons.Rounded.CloudDownload, onOpenMyTorrents),
-        MenuEntry("history", "История просмотров", "Просмотренные фильмы и сериалы", Icons.Rounded.History, onOpenHistory),
-        MenuEntry("timetable", "Календарь серий", "Расписание выхода новых эпизодов", Icons.Rounded.CalendarMonth, onOpenTimetable),
-        MenuEntry("subscribes", "Подписки", "Отслеживаемые сериалы и озвучки", Icons.Rounded.BookmarkAdded, onOpenSubscribes),
-        MenuEntry("notices", "Уведомления", "События и релизы", Icons.Rounded.Notifications, onOpenNotices),
-        MenuEntry("achievements", "Достижения", "Прогресс аккаунта CUB", Icons.Rounded.EmojiEvents, onOpenAchievements),
-        MenuEntry("feed", "Лента", "Новые серии, трейлеры и топы", Icons.Rounded.DynamicFeed, onOpenFeed),
-        MenuEntry("relise", "Релизы", "Новые цифровые релизы", Icons.Rounded.HighQuality, onOpenReleases),
-        MenuEntry("catalog", "Подборки", "Коллекции CUB", Icons.Rounded.AutoAwesome, onOpenCollections),
-        MenuEntry("myperson", "Персоны", "Популярные актёры и режиссёры", Icons.Rounded.People, onOpenPersons),
-        MenuEntry("filter", "Фильтр", "Расширенный поиск по параметрам", Icons.Rounded.FilterList, onOpenFilter)
+        MenuEntry("account", strings.menuAccount, "Синхронизация закладок и таймкодов", Icons.Rounded.AccountCircle, onOpenAccount),
+        MenuEntry("extensions", strings.menuExtensions, "Каталог плагинов CUB и свои JS-скрипты", Icons.Rounded.Extension, onOpenExtensions),
+        MenuEntry("downloads", strings.menuDownloads, strings.downloadsSubtitle, Icons.Rounded.DownloadDone, onOpenDownloads),
+        MenuEntry("settings", strings.menuSettings, "Material You, TMDB, Парсер, TorrServer, Плеер", Icons.Rounded.Settings, onOpenSettings),
+        MenuEntry("mytorrents", strings.menuMyTorrents, "Торренты на TorrServer", Icons.Rounded.CloudDownload, onOpenMyTorrents),
+        MenuEntry("history", strings.menuHistory, "Просмотренные фильмы и сериалы", Icons.Rounded.History, onOpenHistory),
+        MenuEntry("timetable", strings.menuTimetable, "Расписание выхода новых эпизодов", Icons.Rounded.CalendarMonth, onOpenTimetable),
+        MenuEntry("subscribes", strings.menuSubscribes, "Отслеживаемые сериалы и озвучки", Icons.Rounded.BookmarkAdded, onOpenSubscribes),
+        MenuEntry("notices", strings.menuNotices, "События и релизы", Icons.Rounded.Notifications, onOpenNotices),
+        MenuEntry("achievements", strings.menuAchievements, "Прогресс аккаунта CUB", Icons.Rounded.EmojiEvents, onOpenAchievements),
+        MenuEntry("feed", strings.menuFeed, "Новые серии, трейлеры и топы", Icons.Rounded.DynamicFeed, onOpenFeed),
+        MenuEntry("relise", strings.menuReleases, "Новые цифровые релизы", Icons.Rounded.HighQuality, onOpenReleases),
+        MenuEntry("catalog", strings.menuCollections, "Коллекции CUB", Icons.Rounded.AutoAwesome, onOpenCollections),
+        MenuEntry("myperson", strings.menuPersons, "Популярные актёры и режиссёры", Icons.Rounded.People, onOpenPersons),
+        MenuEntry("filter", strings.menuFilter, "Расширенный поиск по параметрам", Icons.Rounded.FilterList, onOpenFilter)
     )
     val hiddenSet = settings.hiddenMenuIds.toSet() - "settings"
     val orderRank = settings.menuOrder.withIndex().associate { it.value to it.index }
@@ -136,7 +141,7 @@ fun MoreMenuScreen(
         .sortedBy { orderRank[it.id] ?: Int.MAX_VALUE }
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text("Меню Prism") }) }
+        topBar = { TopAppBar(title = { Text(strings.menuTitle) }) }
     ) { padding ->
         LazyColumn(
             contentPadding = PaddingValues(16.dp),
@@ -511,9 +516,11 @@ fun ExtensionsScreen(
     container: AppContainer,
     onBack: () -> Unit
 ) {
+    val strings = com.lampa.nativeapp.ui.i18n.LocalStrings.current
     val installed by container.repository.observePlugins().collectAsState(initial = emptyList())
     val loadedCount by container.pluginBridge.loadedPluginCount.collectAsState()
     val pluginLogs by container.pluginBridge.pluginLogs.collectAsState()
+    val pluginSettings by container.pluginBridge.pluginSettings.collectAsState()
     val scope = rememberCoroutineScope()
 
     var storeCategories by remember { mutableStateOf<Map<String, List<CubExtension>>>(emptyMap()) }
@@ -523,6 +530,9 @@ fun ExtensionsScreen(
     var newPluginUrl by remember { mutableStateOf("") }
     var pluginQuery by rememberSaveable { mutableStateOf("") }
     var showLogs by remember { mutableStateOf(false) }
+    var editingSelectParam by remember { mutableStateOf<com.lampa.nativeapp.plugin.PluginSettingParam?>(null) }
+    var editingInputParam by remember { mutableStateOf<com.lampa.nativeapp.plugin.PluginSettingParam?>(null) }
+    var inputParamDraft by remember { mutableStateOf("") }
 
     suspend fun loadStore() {
         loadingStore = true
@@ -542,17 +552,17 @@ fun ExtensionsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Расширения и плагины") },
+                title = { Text(strings.extensionsTitle) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back)
                     }
                 }
             )
         },
         floatingActionButton = {
             FloatingActionButton(onClick = { showAddDialog = true }) {
-                Icon(Icons.Rounded.Add, contentDescription = "Добавить плагин")
+                Icon(Icons.Rounded.Add, contentDescription = strings.addPluginUrl)
             }
         }
     ) { padding ->
@@ -615,8 +625,79 @@ fun ExtensionsScreen(
                     }
                 }
             }
+            if (pluginSettings.isNotEmpty()) {
+                item("plugin_settings_header") {
+                    Spacer(Modifier.height(4.dp))
+                    Text(strings.pluginSettingsTitle, style = MaterialTheme.typography.titleLarge)
+                }
+                pluginSettings.forEach { comp ->
+                    item("ps_comp_${comp.id}") {
+                        Text(
+                            comp.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    items(comp.params, key = { "ps_${comp.id}_${it.name}" }) { param ->
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+                        ) {
+                            when (param.type) {
+                                "toggle" -> {
+                                    val checked = param.value == "true" || param.value == "1"
+                                    ListItem(
+                                        headlineContent = { Text(param.title) },
+                                        supportingContent = if (param.description.isNotBlank()) {
+                                            { Text(param.description, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                                        } else null,
+                                        trailingContent = {
+                                            Switch(
+                                                checked = checked,
+                                                onCheckedChange = { next ->
+                                                    container.pluginBridge.updatePluginSetting(param.name, next.toString())
+                                                }
+                                            )
+                                        }
+                                    )
+                                }
+                                "select" -> {
+                                    val displayVal = param.values[param.value] ?: param.value
+                                    ListItem(
+                                        headlineContent = { Text(param.title) },
+                                        supportingContent = {
+                                            Text(
+                                                if (param.description.isNotBlank()) "$displayVal • ${param.description}" else displayVal,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
+                                        modifier = Modifier.clickable { editingSelectParam = param }
+                                    )
+                                }
+                                else -> {
+                                    ListItem(
+                                        headlineContent = { Text(param.title) },
+                                        supportingContent = {
+                                            Text(
+                                                param.value.ifBlank { param.description.ifBlank { "—" } },
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
+                                        modifier = Modifier.clickable {
+                                            inputParamDraft = param.value
+                                            editingInputParam = param
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             item {
-                Text("Установленные плагины (${installed.size})", style = MaterialTheme.typography.titleLarge)
+                Text("${strings.installedPlugins} (${installed.size})", style = MaterialTheme.typography.titleLarge)
             }
             if (installed.isEmpty()) {
                 item {
@@ -774,7 +855,64 @@ fun ExtensionsScreen(
                 TextButton(onClick = {
                     showAddDialog = false
                     newPluginUrl = ""
-                }) { Text("Отмена") }
+                }) { Text(strings.cancel) }
+            }
+        )
+    }
+
+    editingSelectParam?.let { param ->
+        AlertDialog(
+            onDismissRequest = { editingSelectParam = null },
+            title = { Text(param.title) },
+            text = {
+                LazyColumn(modifier = Modifier.height(280.dp)) {
+                    val entries = param.values.entries.toList()
+                    items(entries, key = { it.key }) { (k, label) ->
+                        ListItem(
+                            headlineContent = { Text(label) },
+                            trailingContent = if (k == param.value) {
+                                {
+                                    Icon(
+                                        Icons.Rounded.CheckCircle,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            } else null,
+                            modifier = Modifier.clickable {
+                                container.pluginBridge.updatePluginSetting(param.name, k)
+                                editingSelectParam = null
+                            }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { editingSelectParam = null }) { Text(strings.close) }
+            }
+        )
+    }
+
+    editingInputParam?.let { param ->
+        AlertDialog(
+            onDismissRequest = { editingInputParam = null },
+            title = { Text(param.title) },
+            text = {
+                OutlinedTextField(
+                    value = inputParamDraft,
+                    onValueChange = { inputParamDraft = it },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    container.pluginBridge.updatePluginSetting(param.name, inputParamDraft.trim())
+                    editingInputParam = null
+                }) { Text(strings.save) }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingInputParam = null }) { Text(strings.cancel) }
             }
         )
     }

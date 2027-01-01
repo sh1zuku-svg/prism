@@ -171,6 +171,9 @@ interface TimetableDao {
     @Query("SELECT * FROM timetable WHERE airDate >= :fromDate ORDER BY airDate ASC, seasonNumber ASC, episodeNumber ASC")
     fun observeUpcoming(fromDate: String): Flow<List<TimetableEntity>>
 
+    @Query("SELECT * FROM timetable WHERE airDate >= :fromDate AND airDate <= :toDate ORDER BY airDate DESC")
+    suspend fun getReleasedInRange(fromDate: String, toDate: String): List<TimetableEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(entries: List<TimetableEntity>)
 

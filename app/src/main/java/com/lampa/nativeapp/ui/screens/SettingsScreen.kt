@@ -91,6 +91,7 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val strings = com.lampa.nativeapp.ui.i18n.LocalStrings.current
     val settings by container.settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
     val scope = rememberCoroutineScope()
 
@@ -111,6 +112,47 @@ fun SettingsScreen(
     var showHomeOrderDialog by remember { mutableStateOf(false) }
     var showMenuOrderDialog by remember { mutableStateOf(false) }
 
+    val exportFileLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                runCatching {
+                    val jsonText = container.repository.exportBackupJson()
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(jsonText.toByteArray(Charsets.UTF_8))
+                    }
+                }.onSuccess {
+                    importStatus = "Бэкап сохранён в файл"
+                }.onFailure {
+                    importStatus = "Ошибка сохранения файла"
+                }
+            }
+        }
+    }
+
+    val importFileLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val raw = runCatching {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                }.getOrNull()
+                if (raw.isNullOrBlank()) {
+                    importStatus = "Не удалось прочитать файл"
+                } else {
+                    val res = container.repository.importBackupJson(raw)
+                    importStatus = if (res.isSuccess) "Данные восстановлены из файла" else "Неверный формат JSON"
+                }
+            }
+        }
+    }
+
+    val notifPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { }
+
     fun update(block: (AppSettings) -> AppSettings) {
         scope.launch { container.settingsRepository.updateSettings(block) }
     }
@@ -118,10 +160,10 @@ fun SettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Настройки") },
+                title = { Text(strings.settingsTitle) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back)
                     }
                 }
             )
@@ -203,6 +245,17 @@ fun SettingsScreen(
             // 2. Interface & Content Filters
             item {
                 SettingsSection("Интерфейс и каталог") {
+                    Text(strings.appLanguageLabel, style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("ru" to "Русский", "uk" to "Українська", "en" to "English").forEach { (code, label) ->
+                            FilterChip(
+                                selected = settings.appLanguage == code,
+                                onClick = { update { it.copy(appLanguage = code) } },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+
                     Text("Стартовый экран", style = MaterialTheme.typography.labelLarge)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         StartPage.entries.forEach { sp ->
@@ -225,7 +278,7 @@ fun SettingsScreen(
                         }
                     }
 
-                    Text("Язык TMDB", style = MaterialTheme.typography.labelLarge)
+                    Text(strings.tmdbLanguageLabel, style = MaterialTheme.typography.labelLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("ru" to "Русский", "uk" to "Українська", "en" to "English").forEach { (code, label) ->
                             FilterChip(
@@ -598,15 +651,29 @@ fun SettingsScreen(
                             Text("Импорт JSON")
                         }
                     }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(
+                            onClick = { exportFileLauncher.launch("prism-backup.json") },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(strings.exportFile)
+                        }
+                        OutlinedButton(
+                            onClick = { importFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(strings.importFile)
+                        }
+                    }
                     importStatus?.let {
                         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
 
-            // 8. Updates & Changelog
+            // 8. Updates, Episode Alerts & Changelog
             item {
-                SettingsSection("Обновления (GitHub)") {
+                SettingsSection("Обновления и уведомления") {
                     Text(
                         text = "Текущая версия: v${BuildConfig.VERSION_NAME} (сборка ${BuildConfig.VERSION_CODE})",
                         style = MaterialTheme.typography.bodyMedium,
@@ -618,6 +685,29 @@ fun SettingsScreen(
                         checked = settings.autoCheckUpdates
                     ) { v ->
                         update { it.copy(autoCheckUpdates = v) }
+                    }
+                    SettingsSwitch(
+                        title = strings.episodeNotifyToggle,
+                        subtitle = strings.episodeNotifySubtitle,
+                        checked = settings.episodeNotificationsEnabled
+                    ) { v ->
+                        if (v && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                            notifPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                        update { it.copy(episodeNotificationsEnabled = v) }
+                        com.lampa.nativeapp.worker.EpisodeCheckWorker.schedule(context, v)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                                notifPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                            com.lampa.nativeapp.worker.EpisodeCheckWorker.runOnceNow(context)
+                            updateStatusText = "Проверка новых серий запущена в фоне"
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(strings.episodeNotifyCheckNow)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(

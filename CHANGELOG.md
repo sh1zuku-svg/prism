@@ -2,6 +2,25 @@
 
 All notable changes in **Prism** (formerly *Lampa Native*) are documented here and automatically rendered inside the app update dialog and GitHub Releases.
 
+## [v1.3.0]
+### English
+- **Cinema Player Upgrades:** Added hold-for-`2x` playback speed gesture, `0.5x–2.0x` speed menu, 4 video aspect/zoom modes with HUD feedback, `+85s` skip-intro pill, `LoudnessEnhancer` Dialogue Boost (`Off / +6 / +12 / +18 dB`), local `.srt`/`.vtt`/`.ass` subtitle picker, subtitle sizing/background styling, and **Cast to TV** chooser.
+- **Plugins 2.0 (`SettingsApi` & `ContentRows`):** JS plugins can now register native settings (`Switch`, selection lists, text inputs) inside *Extensions & Plugins* and push custom carousels onto the Home screen.
+- **Offline Downloads Manager & Episode Alerts:** Added a dedicated **Downloads** screen tracking active `DownloadManager` progress, file sizes, offline Media3 playback, and cleanup — plus a background `WorkManager` checker notifying you when tracked TV series air new episodes.
+- **Full RU / UK / EN UI Localization, Shimmer & Tablet Layout:** Added live interface language switching (`Русский` / `Українська` / `English`), animated shimmer skeleton loaders on Home & Details, adaptive `NavigationRail` on tablets/foldables, adaptive poster/catalog grids, one-tap card Share sheet, and SAF JSON backup file export/import.
+
+### Українська
+- **Оновлений плеєр:** Жест утримання пальця для `2x` швидкості, меню `0.5x–2.0x`, 4 режими масштабу кадру з індикацією, кнопка `+85с` (пропуск заставки), підсилення тихих діалогів (`LoudnessEnhancer`: `+6/+12/+18 dB`), завантаження локальних субтитрів (`.srt`/`.vtt`/`.ass`) та кнопка відправки потоку на ТБ.
+- **Плагіни 2.0 (`SettingsApi` і `ContentRows`):** Плагіни тепер можуть створювати власні нативні налаштування та додавати добірки на Головну.
+- **Менеджер завантажень і сповіщення про серії:** Додано екран **Завантаження** з прогресом, розмірами й офлайн-переглядом, а також фоновий `WorkManager` для сповіщень про нові серії.
+- **Повна локалізація (RU / UK / EN), скелетони та планшети:** Миттєве перемикання мови інтерфейсу, анімовані шиммер-скелетони замість спінера, `NavigationRail` і адаптивні сітки на широких екранах, кнопка «Поділитися» та збереження/відновлення JSON-бекапу у файл.
+
+### Русский
+- **Прокачка плеера:** Удержание пальца для `2x` скорости, выбор `0.5x–2.0x`, 4 режима масштабирования с подсказкой, кнопка `+85с` (пропуск заставки), усиление тихой речи (`LoudnessEnhancer`: `+6/+12/+18 dB`), загрузка локальных субтитров (`.srt`/`.vtt`/`.ass`) со стилизацией и кнопка отправки потока на ТВ.
+- **Плагины 2.0 (`SettingsApi` и `ContentRows`):** JS-плагины теперь умеют создавать нативные настройки внутри экрана расширений и добавлять свои подборки на Главную.
+- **Экран «Загрузки» и уведомления о сериях:** Добавлен менеджер загрузок с живым прогресс-баром, размером файлов, запуском офлайн-видео в плеере и удалением, а также фоновый `WorkManager` для уведомлений о выходе новых серий.
+- **Полная локализация (RU / UK / EN), шиммер-скелетоны и планшеты:** Живое переключение языка интерфейса, плавные скелетоны загрузки на Главной и карточках, боковой `NavigationRail` и адаптивные сетки на планшетах, кнопка «Поделиться» и сохранение/загрузка JSON-бэкапа через файловый менеджер.
+
 ## [v1.2.1]
 ### English
 - **Instant Movie/Series Loading:** Fixed a regression in `v1.2.0` where opening a movie or series waited on external rating/CUB background requests (which hung for up to 25s when `rating.kinopoisk.ru` is blocked in regions like Ukraine). Cards now render immediately once TMDB data arrives, while reactions, comments, and external ratings load silently in the background with short 2.5s timeouts and automatic backoff.

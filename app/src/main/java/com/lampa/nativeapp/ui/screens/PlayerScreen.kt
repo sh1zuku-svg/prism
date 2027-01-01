@@ -7,14 +7,18 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.media.AudioManager
+import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.Build
 import android.util.Base64
 import android.util.Rational
+import android.util.TypedValue
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -26,6 +30,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.displayCutoutPadding
@@ -47,6 +53,7 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.BrightnessHigh
+import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Forward10
@@ -67,6 +74,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -107,11 +115,13 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -119,6 +129,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import com.lampa.nativeapp.AppContainer
 import com.lampa.nativeapp.PlaybackEpisodeItem
@@ -129,6 +140,7 @@ import com.lampa.nativeapp.data.remote.MediaDownloadHelper
 import com.lampa.nativeapp.data.remote.TorrServerClient
 import com.lampa.nativeapp.data.remote.TorrentTitleParser
 import com.lampa.nativeapp.ui.components.LoadingCenter
+import com.lampa.nativeapp.ui.i18n.LocalStrings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -215,6 +227,7 @@ fun PlayerScreen(
         return
     }
 
+    val strings = LocalStrings.current
     var showControls by remember { mutableStateOf(true) }
     var isControlsLocked by remember { mutableStateOf(false) }
     var isPlaying by remember { mutableStateOf(true) }
@@ -223,6 +236,11 @@ fun PlayerScreen(
     var durationMs by remember { mutableLongStateOf(0L) }
     var resizeMode by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
     var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
+    var isHolding2x by remember { mutableStateOf(false) }
+    var audioBoostMb by remember { mutableIntStateOf(0) }
+    var audioSessionId by remember { mutableIntStateOf(C.AUDIO_SESSION_ID_UNSET) }
+    var externalSubtitleUri by remember(currentItem.streamUrl) { mutableStateOf<Uri?>(null) }
+    var pendingSubSeekMs by remember(currentItem.streamUrl) { mutableLongStateOf(0L) }
     var playerError by remember { mutableStateOf<String?>(null) }
     var nextCountdownSec by remember { mutableStateOf<Int?>(null) }
 
@@ -275,27 +293,80 @@ fun PlayerScreen(
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
 
+        val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
+
         ExoPlayer.Builder(context, renderersFactory)
             .setTrackSelector(trackSelector)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setAudioAttributes(audioAttrs, true)
             .build().apply {
                 volume = 1.0f
             }
     }
 
-    // Load active item when episode index changes
-    LaunchedEffect(exoPlayer, currentItem.streamUrl) {
+    val subtitlePickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            pendingSubSeekMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+            externalSubtitleUri = uri
+        }
+    }
+
+    var loudnessEnhancer by remember { mutableStateOf<LoudnessEnhancer?>(null) }
+    DisposableEffect(audioSessionId) {
+        val instance = if (audioSessionId != C.AUDIO_SESSION_ID_UNSET && audioSessionId > 0) {
+            runCatching { LoudnessEnhancer(audioSessionId) }.getOrNull()
+        } else null
+        loudnessEnhancer = instance
+        onDispose {
+            runCatching { instance?.release() }
+            loudnessEnhancer = null
+        }
+    }
+    LaunchedEffect(loudnessEnhancer, audioBoostMb) {
+        loudnessEnhancer?.let { le ->
+            runCatching {
+                le.setTargetGain(audioBoostMb)
+                le.enabled = audioBoostMb > 0
+            }
+        }
+    }
+
+    // Load active item when episode index or external subtitle changes
+    LaunchedEffect(exoPlayer, currentItem.streamUrl, externalSubtitleUri) {
         playerError = null
         audioUnsupportedMsg = null
         nextCountdownSec = null
         isBuffering = true
-        val mediaItem = MediaItem.Builder()
+        val itemBuilder = MediaItem.Builder()
             .setUri(currentItem.streamUrl)
             .setMediaMetadata(MediaMetadata.Builder().setTitle(currentItem.title).build())
-            .build()
-        exoPlayer.setMediaItem(mediaItem)
+        externalSubtitleUri?.let { subUri ->
+            val pathLower = subUri.toString().lowercase()
+            val mime = when {
+                ".vtt" in pathLower -> MimeTypes.TEXT_VTT
+                ".ass" in pathLower || ".ssa" in pathLower -> MimeTypes.TEXT_SSA
+                else -> MimeTypes.APPLICATION_SUBRIP
+            }
+            val subCfg = MediaItem.SubtitleConfiguration.Builder(subUri)
+                .setMimeType(mime)
+                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                .build()
+            itemBuilder.setSubtitleConfigurations(listOf(subCfg))
+        }
+        exoPlayer.setMediaItem(itemBuilder.build())
         exoPlayer.prepare()
+        if (pendingSubSeekMs > 0L) {
+            exoPlayer.seekTo(pendingSubSeekMs)
+            pendingSubSeekMs = 0L
+        }
         exoPlayer.playWhenReady = true
         if (!queueContext?.torrHash.isNullOrBlank() && currentItem.fileIndex >= 0) {
             container.torrServer.markViewed(queueContext!!.torrHash, currentItem.fileIndex)
@@ -322,8 +393,13 @@ fun PlayerScreen(
         val mediaSession = runCatching {
             MediaSession.Builder(context, exoPlayer).build()
         }.getOrNull()
+        audioSessionId = exoPlayer.audioSessionId
 
         val listener = object : Player.Listener {
+            override fun onAudioSessionIdChanged(sessionId: Int) {
+                audioSessionId = sessionId
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 isBuffering = false
                 playerError = error.localizedMessage ?: "Ошибка воспроизведения (${error.errorCodeName})"
@@ -450,6 +526,18 @@ fun PlayerScreen(
             .onFailure { externalPlayerError = true }
     }
 
+    fun castStreamToTv() {
+        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(Uri.parse(currentItem.streamUrl), "video/*")
+            putExtra("title", currentItem.title)
+        }
+        val chooser = Intent.createChooser(viewIntent, strings.castToTv).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(chooser) }
+            .onFailure { Toast.makeText(context, strings.castToTv, Toast.LENGTH_SHORT).show() }
+    }
+
     fun enterPip() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             activity != null &&
@@ -470,8 +558,21 @@ fun PlayerScreen(
             .fillMaxSize()
             .background(Color.Black)
             .onSizeChanged { playerSize = it }
-            .pointerInput(isControlsLocked, settings.playerGesturesEnabled, settings.rewindSeconds, activeQueueIdx) {
+            .pointerInput(isControlsLocked, settings.playerGesturesEnabled, settings.rewindSeconds, activeQueueIdx, playbackSpeed) {
                 detectTapGestures(
+                    onPress = {
+                        tryAwaitRelease()
+                        if (isHolding2x) {
+                            isHolding2x = false
+                            exoPlayer.setPlaybackSpeed(playbackSpeed)
+                        }
+                    },
+                    onLongPress = {
+                        if (!isControlsLocked && settings.playerGesturesEnabled) {
+                            isHolding2x = true
+                            exoPlayer.setPlaybackSpeed(2.0f)
+                        }
+                    },
                     onTap = { showControls = !showControls },
                     onDoubleTap = { offset ->
                         if (isControlsLocked || !settings.playerGesturesEnabled || playerSize.width <= 0) {
@@ -505,7 +606,7 @@ fun PlayerScreen(
 
                 detectDragGestures(
                     onDragStart = { startOffset ->
-                        if (isControlsLocked || !settings.playerGesturesEnabled || playerSize.width <= 0) {
+                        if (isControlsLocked || !settings.playerGesturesEnabled || playerSize.width <= 0 || isHolding2x) {
                             gestureMode = -1
                             return@detectDragGestures
                         }
@@ -592,9 +693,42 @@ fun PlayerScreen(
                     )
                 }
             },
-            update = { pv -> pv.resizeMode = resizeMode },
+            update = { pv ->
+                pv.resizeMode = resizeMode
+                pv.subtitleView?.apply {
+                    setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, settings.subtitlesSizeSp.toFloat())
+                    val bgColor = if (settings.subtitlesBackground) 0x99000000.toInt() else android.graphics.Color.TRANSPARENT
+                    setStyle(
+                        CaptionStyleCompat(
+                            android.graphics.Color.WHITE,
+                            bgColor,
+                            android.graphics.Color.TRANSPARENT,
+                            CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                            android.graphics.Color.BLACK,
+                            null
+                        )
+                    )
+                }
+            },
             modifier = Modifier.fillMaxSize()
         )
+
+        if (!isInPipMode && isHolding2x) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 24.dp)
+            ) {
+                Text(
+                    strings.hold2xBadge,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                )
+            }
+        }
 
         // Buffering & TorrServer Telemetry badge (hidden in PiP)
         if (!isInPipMode && isBuffering && playerError == null) {
@@ -741,9 +875,9 @@ fun PlayerScreen(
                                 Icon(Icons.Rounded.Speed, contentDescription = "Скорость", tint = Color.White)
                             }
                             DropdownMenu(expanded = showSpeedMenu, onDismissRequest = { showSpeedMenu = false }) {
-                                listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { spd ->
+                                listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { spd ->
                                     DropdownMenuItem(
-                                        text = { Text("${spd}x") },
+                                        text = { Text(if (spd == playbackSpeed) "✓ ${spd}x" else "${spd}x") },
                                         onClick = {
                                             playbackSpeed = spd
                                             exoPlayer.setPlaybackSpeed(spd)
@@ -754,13 +888,21 @@ fun PlayerScreen(
                             }
                         }
                         IconButton(onClick = {
-                            resizeMode = when (resizeMode) {
-                                AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                                AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-                                else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            val (nextMode, label) = when (resizeMode) {
+                                AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM to "Zoom / Crop"
+                                AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_FILL to "Fill"
+                                AspectRatioFrameLayout.RESIZE_MODE_FILL -> AspectRatioFrameLayout.RESIZE_MODE_FIXED_WIDTH to "16:9 Width"
+                                else -> AspectRatioFrameLayout.RESIZE_MODE_FIT to "Fit"
                             }
+                            resizeMode = nextMode
+                            hudFeedbackIsVolume = false
+                            hudFeedbackIsBrightness = false
+                            hudFeedbackText = "${strings.aspectMode}: $label"
                         }) {
-                            Icon(Icons.Rounded.AspectRatio, contentDescription = "Масштаб", tint = Color.White)
+                            Icon(Icons.Rounded.AspectRatio, contentDescription = strings.aspectMode, tint = Color.White)
+                        }
+                        IconButton(onClick = { castStreamToTv() }) {
+                            Icon(Icons.Rounded.Cast, contentDescription = strings.castToTv, tint = Color.White)
                         }
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
                             context.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
@@ -901,12 +1043,31 @@ fun PlayerScreen(
                         .fillMaxWidth()
                         .align(Alignment.BottomCenter)
                 ) {
-                    if (activeQueueIdx + 1 < queueItems.size) {
-                        val nearEnd = durationMs > 30_000L && (durationMs - positionMs) <= 30_000L
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            onClick = {
+                                val dur = exoPlayer.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+                                exoPlayer.seekTo((exoPlayer.currentPosition + 85_000L).coerceAtMost(dur))
+                                hudFeedbackIsVolume = false
+                                hudFeedbackIsBrightness = false
+                                hudFeedbackText = strings.skipIntro85
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color.White.copy(alpha = 0.2f)
                         ) {
+                            Text(
+                                strings.skipIntro85,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                        if (activeQueueIdx + 1 < queueItems.size) {
+                            val nearEnd = durationMs > 30_000L && (durationMs - positionMs) <= 30_000L
                             Surface(
                                 onClick = { switchToEpisode(activeQueueIdx + 1) },
                                 shape = RoundedCornerShape(16.dp),
@@ -918,7 +1079,7 @@ fun PlayerScreen(
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Text(
-                                        "Следующая",
+                                        strings.nextEpisode,
                                         style = MaterialTheme.typography.labelMedium,
                                         color = if (nearEnd) MaterialTheme.colorScheme.onPrimary else Color.White
                                     )
@@ -931,8 +1092,8 @@ fun PlayerScreen(
                                 }
                             }
                         }
-                        Spacer(Modifier.height(4.dp))
                     }
+                    Spacer(Modifier.height(4.dp))
 
                     val max = durationMs.coerceAtLeast(1L).toFloat()
                     Slider(
@@ -959,16 +1120,16 @@ fun PlayerScreen(
     resumePromptPosMs?.let { savedPos ->
         AlertDialog(
             onDismissRequest = { resumePromptPosMs = null },
-            title = { Text("Продолжить просмотр?") },
-            text = { Text("Остановились на ${formatTime(savedPos)}") },
+            title = { Text(strings.resumeTitle) },
+            text = { Text("${formatTime(savedPos)}") },
             confirmButton = {
                 TextButton(onClick = {
                     exoPlayer.seekTo(savedPos)
                     resumePromptPosMs = null
-                }) { Text("Продолжить") }
+                }) { Text(strings.resumeContinue) }
             },
             dismissButton = {
-                TextButton(onClick = { resumePromptPosMs = null }) { Text("С начала") }
+                TextButton(onClick = { resumePromptPosMs = null }) { Text(strings.resumeStartOver) }
             }
         )
     }
@@ -1011,7 +1172,7 @@ fun PlayerScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showEpisodesDialog = false }) { Text("Закрыть") }
+                TextButton(onClick = { showEpisodesDialog = false }) { Text(strings.close) }
             }
         )
     }
@@ -1027,37 +1188,73 @@ fun PlayerScreen(
 
     if (showAudioDialog) {
         TrackPickerDialog(
-            title = "Аудиодорожки",
+            title = strings.audioTracks,
             exoPlayer = exoPlayer,
             trackType = C.TRACK_TYPE_AUDIO,
+            audioBoostMb = audioBoostMb,
+            onAudioBoostChange = { audioBoostMb = it },
             onDismiss = { showAudioDialog = false }
         )
     }
 
     if (showSubtitleDialog) {
         TrackPickerDialog(
-            title = "Субтитры",
+            title = strings.subtitles,
             exoPlayer = exoPlayer,
             trackType = C.TRACK_TYPE_TEXT,
+            onPickExternalSubtitle = {
+                showSubtitleDialog = false
+                subtitlePickerLauncher.launch(arrayOf("application/x-subrip", "text/vtt", "text/plain", "*/*"))
+            },
             onDismiss = { showSubtitleDialog = false }
         )
     }
 }
 
+@kotlin.OptIn(ExperimentalLayoutApi::class)
 @OptIn(UnstableApi::class)
 @Composable
 private fun TrackPickerDialog(
     title: String,
     exoPlayer: ExoPlayer,
     trackType: Int,
+    audioBoostMb: Int = 0,
+    onAudioBoostChange: ((Int) -> Unit)? = null,
+    onPickExternalSubtitle: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
+    val strings = LocalStrings.current
     val groups = exoPlayer.currentTracks.groups.filter { it.type == trackType }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (trackType == C.TRACK_TYPE_AUDIO && onAudioBoostChange != null) {
+                    Text(strings.audioBoost, style = MaterialTheme.typography.labelLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            0 to strings.audioBoostOff,
+                            600 to "+6 dB",
+                            1200 to "+12 dB",
+                            1800 to "+18 dB"
+                        ).forEach { (gainMb, label) ->
+                            FilterChip(
+                                selected = audioBoostMb == gainMb,
+                                onClick = { onAudioBoostChange(gainMb) },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                }
+                if (trackType == C.TRACK_TYPE_TEXT && onPickExternalSubtitle != null) {
+                    OutlinedButton(
+                        onClick = onPickExternalSubtitle,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(strings.loadSubtitleFile)
+                    }
+                }
                 if (groups.isEmpty()) {
                     Text("Дорожки не найдены")
                 } else {
@@ -1095,7 +1292,7 @@ private fun TrackPickerDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Закрыть") }
+            TextButton(onClick = onDismiss) { Text(strings.close) }
         }
     )
 }
