@@ -13,6 +13,11 @@
 [![MinSDK](https://img.shields.io/badge/Min%20SDK-24%20(Android%207.0)-3DDC84?logo=android&logoColor=white)](https://developer.android.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
+<br />
+<br />
+
+<img src="docs/screenshots/mobile-showcase.png" width="100%" alt="Prism for Android — Material You Home, Media Details, Offline Downloads, and Media3 Cinema Player" />
+
 </div>
 
 ---
