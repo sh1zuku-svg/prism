@@ -16,6 +16,7 @@ class AppUpdaterTest {
 
     @Test
     fun `compareVersions handles multi-digit and v prefix correctly`() {
+        assertEquals("prism", AppUpdater.GITHUB_REPO)
         assertTrue(AppUpdater.compareVersions("v1.0.3", "1.0.2") > 0)
         assertTrue(AppUpdater.compareVersions("v1.0.10", "v1.0.2") > 0)
         assertTrue(AppUpdater.compareVersions("v2.0.0", "1.9.99") > 0)

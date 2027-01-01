@@ -13,7 +13,7 @@ enum class ThemeMode(val label: String) {
 @Serializable
 enum class AccentPalette(val label: String, val seedColorHex: Long) {
     DYNAMIC("Material You (обои)", 0xFFF5B841),
-    LAMPA_AMBER("Lampa Золотой", 0xFFF5B841),
+    LAMPA_AMBER("Prism Золотой", 0xFFF5B841),
     CINEMA_CRIMSON("Кинотеатр", 0xFFD9383A),
     OCEAN_BLUE("Океан", 0xFF3A86FF),
     EMERALD("Изумруд", 0xFF2EC4B6),

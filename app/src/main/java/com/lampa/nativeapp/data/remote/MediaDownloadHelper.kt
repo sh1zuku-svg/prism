@@ -29,16 +29,16 @@ object MediaDownloadHelper {
             .replace(Regex("""[\\/:*?"<>|]"""), " ")
             .replace(Regex("""\s+"""), " ")
             .trim()
-            .ifBlank { "LampaVideo" }
+            .ifBlank { "PrismVideo" }
             .take(80)
 
         val fileName = if (baseName.endsWith(".$ext", ignoreCase = true)) baseName else "$baseName.$ext"
 
         val request = DownloadManager.Request(uri).apply {
             setTitle(title.ifBlank { fileName })
-            setDescription("Lampa Native • загрузка видео")
+            setDescription("Prism • загрузка видео")
             setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "Lampa/$fileName")
+            setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "Prism/$fileName")
             addRequestHeader("User-Agent", TorrentParserClient.BROWSER_USER_AGENT)
             if (settings.torrserverAuthEnabled && settings.torrserverLogin.isNotBlank()) {
                 val raw = "${settings.torrserverLogin}:${settings.torrserverPassword}"

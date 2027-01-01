@@ -46,7 +46,7 @@ jobs:
 
       - name: Prepare Release APK
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk "lampa-native-${GITHUB_REF_NAME}-debug.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "prism-${GITHUB_REF_NAME}-debug.apk"
 
       - name: Extract Release Notes
         id: notes
@@ -69,18 +69,20 @@ jobs:
                   prev = subprocess.check_output(["git", "describe", "--tags", "--abbrev=0", f"{tag}^"], text=True).strip()
                   notes = subprocess.check_output(["git", "log", f"{prev}..{tag}", "--pretty=format:- %s"], text=True).strip()
               except Exception:
-                  notes = "Обновление Lampa Native."
+                  notes = "Prism release update."
           print(notes)
           print("")
-          print("### Установка")
-          print(f"1. Скачайте `lampa-native-{tag}-debug.apk` ниже (или обновитесь прямо из приложения).")
-          print("2. Разрешите установку из неизвестных источников на Android 7.0+.")
+          print("---")
+          print("### Installation / Встановлення / Установка")
+          print(f"- **EN:** Download `prism-{tag}-debug.apk` below (or update directly inside Prism via *Settings → Updates*). Android 7.0+ required.")
+          print(f"- **UK:** Завантажте `prism-{tag}-debug.apk` нижче (або оновіться прямо в застосунку через *Налаштування → Оновлення*). Потрібен Android 7.0+.")
+          print(f"- **RU:** Скачайте `prism-{tag}-debug.apk` ниже (или обновитесь прямо в приложении через *Настройки → Обновления*). Требуется Android 7.0+.")
           PY
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" "lampa-native-${GITHUB_REF_NAME}-debug.apk" \
-            --title "Lampa Native ${GITHUB_REF_NAME} (Material You)" \
+          gh release create "${GITHUB_REF_NAME}" "prism-${GITHUB_REF_NAME}-debug.apk" \
+            --title "Prism ${GITHUB_REF_NAME} (Material You)" \
             --notes-file release_notes.md

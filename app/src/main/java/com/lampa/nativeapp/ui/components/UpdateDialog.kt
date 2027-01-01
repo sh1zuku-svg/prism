@@ -239,7 +239,7 @@ fun AppUpdateDialog(
                                     totalBytes = release.apkSizeBytes
                                     val downloadRes = updater.downloadApk(
                                         downloadUrl = release.apkDownloadUrl,
-                                        fileName = release.apkName ?: "lampa-native-${release.tagName}.apk",
+                                        fileName = release.apkName ?: "prism-${release.tagName}.apk",
                                         onProgress = { dl, tot ->
                                             downloadedBytes = dl
                                             if (tot > 0L) totalBytes = tot

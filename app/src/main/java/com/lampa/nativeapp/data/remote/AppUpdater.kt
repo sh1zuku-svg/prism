@@ -52,7 +52,7 @@ class AppUpdater(
             val request = Request.Builder()
                 .url(RELEASES_API_URL)
                 .header("Accept", "application/vnd.github+json")
-                .header("User-Agent", "LampaNative/$currentVersion")
+                .header("User-Agent", "Prism/$currentVersion")
                 .build()
 
             val rawBody = client.newCall(request).execute().use { response ->
@@ -81,14 +81,14 @@ class AppUpdater(
             }
 
             val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
-                .ifBlank { "lampa-native-update.apk" }
+                .ifBlank { "prism-update.apk" }
             val targetFile = File(updatesDir, safeName)
             val tempFile = File(updatesDir, "$safeName.part")
 
             val request = Request.Builder()
                 .url(downloadUrl)
                 .header("Accept", "application/octet-stream")
-                .header("User-Agent", "LampaNative/${BuildConfig.VERSION_NAME}")
+                .header("User-Agent", "Prism/${BuildConfig.VERSION_NAME}")
                 .build()
 
             client.newCall(request).execute().use { response ->
@@ -165,7 +165,7 @@ class AppUpdater(
 
     companion object {
         const val GITHUB_OWNER = "sh1zuku-svg"
-        const val GITHUB_REPO = "lampa-native"
+        const val GITHUB_REPO = "prism"
         const val RELEASES_API_URL =
             "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases?per_page=10"
         const val RELEASES_WEB_URL =

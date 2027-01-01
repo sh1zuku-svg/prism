@@ -1,42 +1,47 @@
 # Changelog
 
-Все заметные изменения в **Lampa Native (Material You)** фиксируются здесь и автоматически отображаются в приложении при проверке обновлений.
+All notable changes in **Prism** (formerly *Lampa Native*) are documented here and automatically rendered inside the app update dialog and GitHub Releases.
+
+## [v1.1.0]
+### English
+- **Rebranded to Prism:** New project identity, faceted glass Prism app icon (adaptive + Material You monochrome + in-app badge), updated repository (`sh1zuku-svg/prism`), and dedicated **About Prism** info card explaining its roots as a ground-up native Material You reimagining of **Lampa** for smartphones.
+- **Trilingual Release Notes:** Standardized multi-language changelogs (**English**, **Українська**, **Русский**) in GitHub Releases and in-app updater.
+- **Seamless Upgrades:** Preserves package ID and persistent CI signing certificate so `v1.1.0` installs cleanly over `v1.0.4`/`v1.0.5`.
+
+### Українська
+- **Ребрендинг у Prism:** Нова назва, кришталева іконка Prism (адаптивна + Material You монохром + логотип у застосунку), оновлений репозиторій (`sh1zuku-svg/prism`) та розділ **«О проекте Prism»** з описом переосмислення Lampa під смартфони.
+- **Тримовний ченджлог:** Опис оновлень на GitHub і в застосунку тепер публікується одразу трьома мовами (EN / UK / RU).
+- **Безшовне оновлення:** Збережено ідентифікатор пакета й постійний ключ підпису — `v1.1.0` встановлюється поверх `v1.0.4`/`v1.0.5` без втрати даних.
+
+### Русский
+- **Ребрендинг в Prism:** Новое имя проекта, гранёная стеклянная иконка Prism (адаптивная + монохром Material You + логотип в интерфейсе), обновлённый репозиторий (`sh1zuku-svg/prism`) и карточка **«О проекте Prism»** с описанием нативного переосмысления Lampa для смартфонов.
+- **Трёхъязычные релизы:** Списки изменений на GitHub Releases и во встроенном обновляторе теперь оформляются на трёх языках (English, Українська, Русский).
+- **Обновление поверх:** Сохранён прежний идентификатор пакета и постоянная подпись CI — `v1.1.0` ставится прямо поверх `v1.0.4`/`v1.0.5`.
 
 ## [v1.0.5]
-### Исправлено
-- Исправлено отсутствие звука в плеере при воспроизведении торрентов (`.mkv` с дорожками `AC-3`, `E-AC-3`, `DTS`, `TrueHD`, `FLAC`, `OPUS`): добавлен встроенный программный аудиодекодер FFmpeg (`media3-ffmpeg-decoder`) и адаптивный выбор дорожек с приоритетом языка.
-- Улучшен выбор аудиодорожек в плеере: показывается кодек, количество каналов (`5.1` / `2.0`), активная дорожка и диагностика неподдерживаемых кодеков.
+### English
+- **Fixed Player Audio:** Bundled Jellyfin `media3-ffmpeg-decoder` (`libffmpegJNI.so`) to decode AC-3, E-AC-3, DTS, TrueHD, FLAC, and Opus tracks natively on phones; added codec/channel track picker labels and unsupported codec diagnostics.
+
+### Українська
+- **Виправлено звук у плеєрі:** Вбудовано FFmpeg-декодер (`media3-ffmpeg-decoder`) для доріжок AC-3, E-AC-3, DTS, TrueHD, FLAC та Opus, оновлено вибір аудіодоріжок з відображенням кодека і каналів.
+
+### Русский
+- **Исправлен звук в плеере:** Подключён программный FFmpeg-декодер (`media3-ffmpeg-decoder` с `libffmpegJNI.so`) для дорожек AC-3, E-AC-3, DTS, TrueHD, FLAC и Opus, улучшен выбор аудиодорожек (кодек, каналы, диагностика).
 
 ## [v1.0.4]
-### Исправлено
-- Исправлено наложение верхней панели (TopAppBar) на статус-бар на всех вкладках нижней навигации.
-- Исправлена ошибка HTTP 403 / подключения в Jackett (`jac.red`, `jac-red.ru`): добавлен мобильный браузерный `User-Agent`, автоопределение `https://` для доменов, переключение схемы HTTP/HTTPS при ошибке, авто-откат с `status:healthy` на `all` и режим уточнения запроса.
-- Настроена постоянная подпись APK в CI — все последующие обновления (начиная с `v1.0.4+`) будут устанавливаться поверх без переустановки. *(Для перехода с `v1.0.0`–`v1.0.3` на `v1.0.4` один раз переустановите приложение).*
-
-### Новое
-- Готовые заготовки Jackett в 1 нажатие (`JacRed RU + Jac.Red`, `Jac-Red.ru`, `Jac.Red`, `Viewbox`, `JacRed Pro`, шаблон локального Jackett) в Настройках и прямо на экране Торрентов + кнопка **«Проверить парсер»**.
-- Продвинутый плеер: жесты яркости/громкости/перемотки, двойной тап `±N` сек, блокировка экрана, авто-альбомный режим, **Картинка в картинке (PiP)**, `MediaSession`, список серий внутри плеера, кнопка и таймер **«Следующая серия»**, телеметрия скорости и пиров TorrServer.
-- Скачивание фильмов и серий в `Загрузки/Lampa` через системный `DownloadManager` (из торрентов и плеера).
-- Родительский PIN-код для Настроек и Расширений, настройка порядка лент на главной и разделов меню «Ещё».
-- Голосовой поиск по микрофону, поиск по магазину плагинов, встроенный просмотр трейлеров (без выброса в браузер), App Links (`lampa.mx` / `themoviedb.org`) и Material You виджет «Продолжить просмотр» для рабочего стола Android.
+### Fixed & Added
+- Fixed TopAppBar overlap beneath status bar across bottom navigation tabs.
+- Fixed Jackett HTTP 403 (`jac.red` / `jac-red.ru`) with Chrome User-Agent, smart HTTPS inference, HTTP/HTTPS & `status:healthy -> all` fallback, plus 1-tap Jackett presets and parser test button.
+- Configured persistent CI APK signing keystore, player touch gestures, PiP, auto-landscape, episode playlist & countdown, TorrServer telemetry, DownloadManager export, parental PIN, home/menu customization, voice search, in-app trailers, App Links, and Material You widget.
 
 ## [v1.0.3]
-### Новое
-- Автоматическая проверка обновлений из GitHub Releases при запуске и в Настройках («Обновления (GitHub)»).
-- Встроенное окно ченджлога с поддержкой загрузки APK с прогресс-баром и запуском системного установщика Android (`FileProvider` + `REQUEST_INSTALL_PACKAGES`).
-- Автоматическая публикация списка изменений из `CHANGELOG.md` в GitHub Releases.
+- Added automatic GitHub Releases update checker, formatted changelog modal, and in-app APK installer (`FileProvider` + `REQUEST_INSTALL_PACKAGES`).
 
 ## [v1.0.2]
-### Новое
-- Фирменная адаптивная иконка Lampa Native с концентрическими тёплыми дугами и кнопкой Play, включая поддержку Material You (monochrome) на Android 13+.
-- Обновлённый векторный логотип в верхней панели [`HomeScreen`](app/src/main/java/com/lampa/nativeapp/ui/screens/HomeScreen.kt) и обновлённый `README.md`.
+- Custom adaptive & Material You monochrome launcher icon.
 
 ## [v1.0.1]
-### Исправлено
-- Исправлено слипание и искажение символов при быстром вводе в полях настроек (IME composition + дебаунс сохранения и блокировка перезаписи во время фокуса).
-- Безопасный парсинг `JsonNull` в ответах TMDB, CUB, TorrServer и парсеров торрентов; исправлено ошибочное определение фильмов как сериалов при `name: null`.
-- Исправлены двойное декодирование URL в навигации, двойные системные отступы (`consumeWindowInsets`), пагинация каталогов и инициализация `ExoPlayer` с Basic Auth.
+- Fixed IME text input garbling in Settings, safe `JsonNull` parsing across TMDB/CUB/TorrServer/parsers, navigation URI double-decoding, and `ExoPlayer` startup race.
 
 ## [v1.0.0]
-### Новое
-- Первый открытый релиз нативного Android-клиента Lampa на Kotlin, Jetpack Compose, Material 3 (Material You) и Media3 ExoPlayer.
+- Initial open-source release.

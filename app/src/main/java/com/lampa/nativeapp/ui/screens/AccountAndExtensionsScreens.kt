@@ -136,7 +136,7 @@ fun MoreMenuScreen(
         .sortedBy { orderRank[it.id] ?: Int.MAX_VALUE }
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text("Меню Lampa") }) }
+        topBar = { TopAppBar(title = { Text("Меню Prism") }) }
     ) { padding ->
         LazyColumn(
             contentPadding = PaddingValues(16.dp),

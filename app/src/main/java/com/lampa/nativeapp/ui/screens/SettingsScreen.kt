@@ -720,6 +720,53 @@ fun SettingsScreen(
                     }
                 }
             }
+
+            // 10. About Prism
+            item {
+                SettingsSection("О проекте Prism") {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        androidx.compose.foundation.Image(
+                            painter = androidx.compose.ui.res.painterResource(com.lampa.nativeapp.R.drawable.ic_prism_logo),
+                            contentDescription = "Prism",
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                        )
+                        Column {
+                            Text(
+                                "Prism • v${BuildConfig.VERSION_NAME}",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                "Material You Android Client",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    Text(
+                        "Prism — современное нативное Android-переосмысление платформы Lampa для смартфонов. Вместо веб-оболочки используется чистый стек Kotlin, Jetpack Compose, Material 3 (Material You) и Media3 ExoPlayer с FFmpeg-декодером, сохраняя совместимость с TMDB, CUB, TorrServer, Jackett/Prowlarr и JS-плагинами Lampa.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            val intent = Intent(
+                                Intent.ACTION_VIEW,
+                                android.net.Uri.parse("https://github.com/sh1zuku-svg/prism")
+                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            runCatching { context.startActivity(intent) }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Исходный код на GitHub (sh1zuku-svg/prism)")
+                    }
+                }
+            }
         }
     }
 
@@ -753,7 +800,7 @@ fun SettingsScreen(
                                     type = "text/plain"
                                     putExtra(Intent.EXTRA_TEXT, jsonText)
                                 }
-                                runCatching { context.startActivity(Intent.createChooser(sendIntent, "Экспорт Lampa")) }
+                                runCatching { context.startActivity(Intent.createChooser(sendIntent, "Экспорт Prism")) }
                             },
                             modifier = Modifier.weight(1f)
                         ) {

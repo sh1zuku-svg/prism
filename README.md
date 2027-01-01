@@ -1,12 +1,13 @@
 <div align="center">
 
-<img src="docs/icon.png" width="120" alt="Lampa Native Icon" />
+<img src="docs/icon.png" width="128" alt="Prism Icon" />
 
-# Lampa Native (Material You)
+# Prism
 
-**Нативное open-source Android-приложение для каталога Lampa на Kotlin, Jetpack Compose и Material 3**
+**A modern, native Android Material You reimagining of the Lampa media ecosystem — built from the ground up for smartphones.**
 
-[![Android CI](https://github.com/sh1zuku-svg/lampa-native/actions/workflows/android-ci.yml/badge.svg)](https://github.com/sh1zuku-svg/lampa-native/actions/workflows/android-ci.yml)
+[![Android CI](https://github.com/sh1zuku-svg/prism/actions/workflows/android-ci.yml/badge.svg)](https://github.com/sh1zuku-svg/prism/actions/workflows/android-ci.yml)
+[![Release](https://img.shields.io/github/v/release/sh1zuku-svg/prism?color=f5b841&label=Release)](https://github.com/sh1zuku-svg/prism/releases/latest)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org/)
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)](https://developer.android.com/jetpack/compose)
 [![MinSDK](https://img.shields.io/badge/Min%20SDK-24%20(Android%207.0)-3DDC84?logo=android&logoColor=white)](https://developer.android.com/)
@@ -16,76 +17,60 @@
 
 ---
 
-## ✨ О проекте
+## About Prism
 
-В отличие от классического Android-клиента Lampa (который является WebView-обёрткой над веб-сайтом), **Lampa Native** — это полностью нативное приложение под смартфоны с дизайном **Material You** (динамические цвета обоев Android 12+, тёмная, светлая и AMOLED-темы, плавные списки и жесты).
+**Prism** is a complete, ground-up **native Android** mobile reimplementation of **Lampa** (`lampa.mx`). Instead of wrapping a TV-oriented web interface inside an Android `WebView`, Prism is engineered natively in **Kotlin + Jetpack Compose + Material 3 (Material You)** specifically for ergonomic one-handed phone ergonomics, fluid 120Hz scrolling, hardware & FFmpeg media playback, and deep Android OS integration.
 
-Приложение переносит всю функциональность экосистемы Lampa в быстрый нативный интерфейс.
+All core Lampa integrations — **TMDB**, **CUB**, **TorrServer**, **Jackett / Prowlarr**, and **Lampa JS plugins** — remain compatible and configurable natively.
 
-## 🚀 Основные возможности
+---
 
-- **🎨 Material You и адаптивный дизайн под телефон**
-  - Поддержка Dynamic Color (Android 12+), 5 встроенных цветовых палитр и AMOLED Black.
-  - Удобная нижняя навигация (`Главная`, `Каталог`, `Поиск`, `Закладки`, `Ещё`).
-- **🎬 Каталоги TMDB и CUB**
-  - Главный экран с Hero-каруселью, блоком «Продолжить просмотр» с прогрессом и подборками.
-  - Разделы: **Лента**, **Фильмы**, **Сериалы**, **Мультфильмы**, **Мультсериалы**, **Аниме**, **Релизы**, **Подборки CUB**, **Персоны**.
-  - **Расширенный фильтр (Discover)**: тип контента, жанры, рейтинг, годы, язык, сортировка.
-  - Поддержка прокси TMDB (API и изображения), фильтра «Только релизы» и автоматической проверки живых зеркал CUB.
-- **🔎 Глобальный поиск**
-  - Поиск по фильмам, сериалам, персонам и (опционально) сразу по торрент-парсерам, с историей запросов.
-- **📄 Полная карточка фильма / сериала**
-  - Описание, рейтинги TMDB, **реакции CUB** (голосование и статистика), **комментарии CUB** (просмотр и отправка).
-  - Закладки и статусы (`Избранное`, `Нравится`, `Смотреть позже`, `Смотрю`, `Просмотрено`, `Запланировано`, `Отложено`, `Брошено`).
-  - Сезоны и серии с отметками просмотра, трейлеры, актёры/режиссёры, коллекции, рекомендации и похожие.
-- **🧲 Торренты: Jackett, Prowlarr и TorrServer**
-  - Поиск раздач через **Jackett**, **Prowlarr** или встроенный поиск **TorrServer** (Rutor / Torznab), включая резервные ссылки.
-  - Умный парсер названий релизов: фильтры по качеству (`4K`, `1080p`, `720p`), `HDR`, `Dolby Vision`, озвучкам, субтитрам, трекерам и сортировка.
-  - Полная интеграция с **TorrServer MatriX** (список файлов, предзагрузка, отметки просмотра, экран «Мои торренты») или передача в стороннее приложение TorrServe.
-- **▶️ Встроенный плеер Media3 (ExoPlayer)**
-  - Поддержка HLS / MKV / MP4 / потоков TorrServer (включая Basic Auth).
-  - Сохранение и восстановление таймкодов (`Продолжать` / `Спрашивать` / `С начала`), выбор аудиодорожек, субтитров, скорости, масштаба и запуск во внешнем плеере.
-- **📅 Библиотека, Расписание и Аккаунт CUB**
-  - Календарь выхода новых серий, подписки, уведомления, достижения, история просмотров.
-  - Вход в CUB по Email/паролю, коду устройства (`/activate`) или 6-значному коду, переключение профилей (включая детский), синхронизация закладок.
-  - Экспорт и импорт резервной копии настроек/закладок в JSON.
-- **🧩 Расширения и плагины**
-  - Каталог расширений CUB и добавление пользовательских JS-плагинов по URL с фоновым `PluginBridge` (полифилл `window.Lampa` для подключения источников к нативному плееру).
+## Key Features
 
-## 🏗 Архитектура
+- **Material You & Adaptive Design**
+  - Dynamic wallpaper color extraction (`dynamicDarkColorScheme` / `dynamicLightColorScheme` on Android 12+), curated dark/light/AMOLED themes, custom Prism adaptive & monochrome launcher icon, and a **Material You Home Screen Widget** (*Continue Watching*).
+- **Full Catalog, Discovery & CUB Sync**
+  - Home carousels (customizable row order), Movie / Series / Cartoon / Anime hubs, CUB collections, advanced multi-criteria filters, actor filmographies, episode calendars, watch history, timelines, notifications, achievements, and voice search.
+- **Torrents, Parsers & TorrServer**
+  - Built-in **Jackett**, **Prowlarr**, and **TorrServer** search with smart HTTPS/HTTP fallback, browser `User-Agent` bypass, 1-tap JacRed/Jackett presets (`jac-red.ru`, `jac.red`, `jacred.pro`, `jacred.viewbox.dev`), file selection sheets, viewed badges, and offline video downloads (`DownloadManager`).
+- **Cinema-Grade Media3 Player + FFmpeg**
+  - Bundled **Media3 ExoPlayer** + **FFmpeg audio decoder (`media3-ffmpeg-decoder`)** supporting **AC-3, E-AC-3, DTS, TrueHD, FLAC, Opus, AAC**.
+  - Touch gestures (left brightness swipe, right volume swipe, horizontal seek scrub, double-tap `±N`s), screen lock, auto-landscape rotation, **Picture-in-Picture (PiP)**, `MediaSession`, next-episode countdown & in-player episode switcher, and live TorrServer peer/speed telemetry.
+- **Extensions & Self-Updating**
+  - Headless [`PluginBridge`](app/src/main/java/com/lampa/nativeapp/plugin/PluginBridge.kt) with OkHttp CORS proxy for Lampa JS plugins + searchable CUB Extensions Store.
+  - Built-in **GitHub Releases auto-updater** with trilingual changelogs and persistent APK signing.
+  - Parental PIN protection for Settings & Extensions, custom menu layout, and App Links (`lampa.mx`, `themoviedb.org`).
 
-```mermaid
-flowchart LR
-    UI["Jetpack Compose UI (Material You)"] --> Repo["LampaRepository"]
-    Repo --> Room["Room DB (Закладки, Таймкоды, История, Расписание)"]
-    Repo --> DS["DataStore (Настройки и Аккаунт CUB)"]
-    Repo --> TMDB["TmdbApi (Каталог и Детали)"]
-    Repo --> CUB["CubApi + LampaMirrors"]
-    UI --> Parser["TorrentParserClient (Jackett / Prowlarr / TorrServer)"]
-    UI --> TS["TorrServerClient (HTTP API + Streams)"]
-    UI --> Player["Media3 ExoPlayer"]
-    UI --> Bridge["PluginBridge (JS Sandbox)"]
-```
+---
 
-## 🛠 Технологический стек
+## Tech Stack
 
-- **Язык:** Kotlin 2.0
-- **UI:** Jetpack Compose, Material 3 (`dynamicDarkColorScheme` / `dynamicLightColorScheme`), Navigation Compose
-- **Сеть и сериализация:** OkHttp 4, Kotlinx Serialization JSON, Coil
-- **Хранение:** Room, DataStore Preferences
-- **Видео:** AndroidX Media3 (ExoPlayer + HLS + UI)
-- **Сборка и CI:** Gradle 8.8 (Kotlin DSL + Version Catalog), GitHub Actions
+| Layer | Technology |
+| --- | --- |
+| **Language** | Kotlin 2.0.21, Coroutines & Flow |
+| **UI** | Jetpack Compose (BOM 2024.12.01), Material 3, Dynamic Color |
+| **Playback** | AndroidX Media3 ExoPlayer 1.5.1 + Jellyfin `media3-ffmpeg-decoder` |
+| **Networking** | OkHttp 4.12, `kotlinx.serialization` |
+| **Persistence** | Room 2.6.1, Jetpack DataStore Preferences |
+| **Images** | Coil 2.7 |
+| **Widget** | Android `AppWidgetProvider` + `values-v31` Material You palette |
 
-## 📦 Сборка из исходников
+---
+
+## Build From Source
 
 ```bash
-git clone https://github.com/sh1zuku-svg/lampa-native.git
-cd lampa-native
+git clone https://github.com/sh1zuku-svg/prism.git
+cd prism
 ./gradlew testDebugUnitTest assembleDebug
 ```
 
-Готовый APK будет находиться в `app/build/outputs/apk/debug/app-debug.apk`.
+The compiled APK will be located at `app/build/outputs/apk/debug/app-debug.apk`.
+Pre-built APKs are published automatically in [GitHub Releases](https://github.com/sh1zuku-svg/prism/releases).
 
-## ⚖️ Правовая информация
+---
 
-Приложение не хранит и не распространяет медиафайлы. Вся информация о фильмах и сериалах загружается из публичного API [TMDB](https://www.themoviedb.org/) и открытых сервисов пользователя.
+## О проекте (RU) / Про проєкт (UA)
+
+- **RU:** **Prism** — это современное, полностью нативное переосмысление **Lampa** под смартфоны на Android (Kotlin, Jetpack Compose, Material You, Media3 + FFmpeg). В отличие от официальной веб-обёртки, приложение написано с нуля специально для мобильных экранов и поддерживает TMDB, CUB, TorrServer, Jackett/Prowlarr, JS-плагины, PiP, жесты плеера, офлайн-загрузки, виджет рабочего стола и автообновления с GitHub.
+- **UA:** **Prism** — це сучасне, повністю нативне переосмислення **Lampa** для смартфонів на Android (Kotlin, Jetpack Compose, Material You, Media3 + FFmpeg). Додаток створений з нуля спеціально для мобільного користування та підтримує TMDB, CUB, TorrServer, Jackett/Prowlarr, JS-плагіни, PiP, жести плеєра, офлайн-завантаження, віджет робочого столу й автооновлення з GitHub.

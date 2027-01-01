@@ -19,7 +19,7 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="Lampa • Продолжить"
+            android:text="Prism • Продолжить"
             android:textColor="@color/widget_accent"
             android:textSize="14sp"
             android:textStyle="bold" />
@@ -40,7 +40,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:paddingVertical="14dp"
-        android:text="Откройте фильм или сериал в Lampa, чтобы он появился здесь"
+        android:text="Откройте фильм или сериал в Prism, чтобы он появился здесь"
         android:textColor="@color/widget_subtitle"
         android:textSize="12sp"
         android:visibility="gone" />

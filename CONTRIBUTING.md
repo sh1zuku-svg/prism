@@ -1,21 +1,21 @@
-# Contributing to Lampa Native
+# Contributing to Prism
 
-Спасибо за интерес к развитию **Lampa Native**!
+Thank you for your interest in contributing to **Prism**!
 
-## Как внести вклад
+## How to Contribute
 
-1. Сделайте Fork репозитория.
-2. Создайте ветку для вашей задачи: `git checkout -b feat/my-feature`.
-3. Следуйте стилю кода Kotlin (`kotlin.code.style=official`) и Material 3 / Jetpack Compose.
-4. Перед отправкой PR убедитесь, что тесты и сборка проходят:
+1. Fork the repository (`sh1zuku-svg/prism`).
+2. Create a feature branch: `git checkout -b feat/my-feature`.
+3. Follow Kotlin official code style and Material 3 / Jetpack Compose conventions.
+4. Ensure all unit tests and debug APK build pass before opening a PR:
    ```bash
    ./gradlew testDebugUnitTest assembleDebug
    ```
-5. Откройте Pull Request с понятным описанием изменений.
+5. Open a Pull Request describing your changes clearly.
 
-## Идеи для контрибуций
+## Contribution Ideas
 
-- Дополнительная локализация (украинский, английский и др. языки)
-- Улучшения встроенного Media3-плеера (PiP, жесты громкости и яркости, загрузка внешних субтитров)
-- Расширение совместимости JS Plugin Bridge (`PluginBridge.kt`)
-- Виджеты рабочего стола Android
+- Additional localizations and string externalization
+- Embedded Media3 player enhancements (external `.srt`/`.ass` subtitle picker, equalizer)
+- Extended `PluginBridge.kt` JS compatibility for community Lampa plugins
+- Additional Material You widgets (Upcoming TV Timetable)

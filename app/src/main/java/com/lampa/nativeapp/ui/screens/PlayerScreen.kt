@@ -785,7 +785,7 @@ fun PlayerScreen(
                         IconButton(onClick = {
                             MediaDownloadHelper.enqueueDownload(context, currentItem.streamUrl, currentItem.title, settings)
                                 .onSuccess {
-                                    Toast.makeText(context, "Загрузка начата в Загрузки/Lampa", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "Загрузка начата в Загрузки/Prism", Toast.LENGTH_SHORT).show()
                                 }
                                 .onFailure { err ->
                                     Toast.makeText(context, err.localizedMessage ?: "Ошибка загрузки", Toast.LENGTH_SHORT).show()
