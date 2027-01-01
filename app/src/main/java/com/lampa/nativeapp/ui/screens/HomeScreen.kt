@@ -60,7 +60,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
 import com.lampa.nativeapp.AppContainer
 import com.lampa.nativeapp.R
 import com.lampa.nativeapp.data.model.AppSettings
@@ -196,7 +196,7 @@ fun HomeScreen(
                         contentPadding = PaddingValues(bottom = 24.dp)
                     ) {
                         if (heroItems.isNotEmpty()) {
-                            item("hero_pager") {
+                            item("hero_pager", contentType = "hero") {
                                 HeroFeaturedPager(
                                     items = heroItems,
                                     settings = settings,
@@ -205,7 +205,7 @@ fun HomeScreen(
                             }
                         }
 
-                        item("quick_chips") {
+                        item("quick_chips", contentType = "chips") {
                             QuickCategoriesRow(
                                 onOpenFeed = onOpenFeed,
                                 onOpenCategory = onOpenCategory,
@@ -215,7 +215,7 @@ fun HomeScreen(
                         }
 
                         if (continueItems.isNotEmpty()) {
-                            item("continue_watching") {
+                            item("continue_watching", contentType = "row") {
                                 MediaCarouselRow(
                                     row = ContentRow(
                                         id = "continue_watch",
@@ -230,7 +230,7 @@ fun HomeScreen(
                             }
                         }
 
-                        items(rows, key = { it.id }) { row ->
+                        items(rows, key = { it.id }, contentType = { "row" }) { row ->
                             MediaCarouselRow(
                                 row = row,
                                 settings = settings,
@@ -260,13 +260,16 @@ private fun HeroFeaturedPager(
             state = pagerState,
             contentPadding = PaddingValues(horizontal = 16.dp),
             pageSpacing = 12.dp,
+            beyondViewportPageCount = 1,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(216.dp)
                 .padding(top = 8.dp)
         ) { page ->
             val item = items[page]
-            val imgUrl = TmdbApi.imageUrl(item.backdropPath ?: item.posterPath, "w780", settings)
+            val imgUrl = remember(item.backdropPath, item.posterPath, settings.useTmdbProxy, settings.tmdbProxyImage) {
+                TmdbApi.imageUrl(item.backdropPath ?: item.posterPath, "w780", settings)
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -275,7 +278,7 @@ private fun HeroFeaturedPager(
                     .clickable { onItemClick(item) }
             ) {
                 if (imgUrl.isNotBlank()) {
-                    SubcomposeAsyncImage(
+                    AsyncImage(
                         model = imgUrl,
                         contentDescription = item.title,
                         contentScale = ContentScale.Crop,

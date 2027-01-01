@@ -512,6 +512,8 @@ fun ExtensionsScreen(
     onBack: () -> Unit
 ) {
     val installed by container.repository.observePlugins().collectAsState(initial = emptyList())
+    val loadedCount by container.pluginBridge.loadedPluginCount.collectAsState()
+    val pluginLogs by container.pluginBridge.pluginLogs.collectAsState()
     val scope = rememberCoroutineScope()
 
     var storeCategories by remember { mutableStateOf<Map<String, List<CubExtension>>>(emptyMap()) }
@@ -520,6 +522,7 @@ fun ExtensionsScreen(
     var showAddDialog by remember { mutableStateOf(false) }
     var newPluginUrl by remember { mutableStateOf("") }
     var pluginQuery by rememberSaveable { mutableStateOf("") }
+    var showLogs by remember { mutableStateOf(false) }
 
     suspend fun loadStore() {
         loadingStore = true
@@ -561,6 +564,57 @@ fun ExtensionsScreen(
                 .padding(padding)
                 .navigationBarsPadding()
         ) {
+            item("runtime_status") {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Extension,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                            Text(
+                                "JS-рантайм Prism • Активно скриптов: $loadedCount",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                        Text(
+                            "Кнопки плагинов появляются на странице фильма и открывают нативные меню выбора, озвучек и потоков.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                        )
+                        if (pluginLogs.isNotEmpty()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = { showLogs = !showLogs }) {
+                                    Text(if (showLogs) "Скрыть журнал" else "Журнал (${pluginLogs.size})")
+                                }
+                                TextButton(onClick = { container.pluginBridge.clearLogs() }) {
+                                    Text("Очистить")
+                                }
+                            }
+                            if (showLogs) {
+                                Text(
+                                    pluginLogs.takeLast(12).joinToString("\n"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             item {
                 Text("Установленные плагины (${installed.size})", style = MaterialTheme.typography.titleLarge)
             }

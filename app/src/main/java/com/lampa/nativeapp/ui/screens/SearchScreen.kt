@@ -66,7 +66,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
 import com.lampa.nativeapp.AppContainer
 import com.lampa.nativeapp.data.model.AppSettings
 import com.lampa.nativeapp.data.model.CastMember
@@ -319,7 +319,7 @@ fun SearchScreen(
                                             },
                                         horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
-                                        SubcomposeAsyncImage(
+                                        AsyncImage(
                                             model = TmdbApi.imageUrl(person.profilePath, "w200", settings),
                                             contentDescription = person.name,
                                             contentScale = ContentScale.Crop,

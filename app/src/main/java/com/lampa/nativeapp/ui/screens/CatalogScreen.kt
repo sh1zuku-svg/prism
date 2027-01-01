@@ -64,7 +64,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
 import com.lampa.nativeapp.AppContainer
 import com.lampa.nativeapp.data.model.AppSettings
 import com.lampa.nativeapp.data.model.CastMember
@@ -394,7 +394,7 @@ fun FeedScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             val poster = TmdbApi.imageUrl(entry.card.posterPath, settings.posterSize, settings)
-                            SubcomposeAsyncImage(
+                            AsyncImage(
                                 model = poster,
                                 contentDescription = entry.card.title,
                                 contentScale = ContentScale.Crop,
@@ -551,7 +551,7 @@ fun PersonsListScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         val img = TmdbApi.imageUrl(person.profilePath, "w300", settings)
-                        SubcomposeAsyncImage(
+                        AsyncImage(
                             model = img,
                             contentDescription = person.name,
                             contentScale = ContentScale.Crop,

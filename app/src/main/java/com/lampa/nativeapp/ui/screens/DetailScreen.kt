@@ -83,7 +83,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
 import com.lampa.nativeapp.AppContainer
 import com.lampa.nativeapp.data.model.AppSettings
 import com.lampa.nativeapp.data.model.BookmarkType
@@ -123,11 +123,13 @@ fun DetailScreen(
     val activeBookmarks by container.repository.observeCardBookmarkTypes(id).collectAsState(initial = emptySet())
     val timelines by container.repository.observeTimelinesForCard(id).collectAsState(initial = emptyList())
     val allPluginActions by container.pluginBridge.cardActionsByKey.collectAsState()
+    val activePluginModal by container.pluginBridge.activeModal.collectAsState()
     val cardKey = "${mediaType.apiValue}_$id"
     val pluginActions = allPluginActions[cardKey].orEmpty()
     val scope = rememberCoroutineScope()
 
     var detail by remember { mutableStateOf<MediaDetail?>(null) }
+    var extRatings by remember { mutableStateOf<com.lampa.nativeapp.data.remote.ExternalRatings?>(null) }
     var reactions by remember { mutableStateOf<List<ReactionItem>>(emptyList()) }
     var comments by remember { mutableStateOf<List<CommentItem>>(emptyList()) }
     var episodes by remember { mutableStateOf<List<EpisodeInfo>>(emptyList()) }
@@ -147,6 +149,7 @@ fun DetailScreen(
 
     LaunchedEffect(mediaType, id) {
         loading = true
+        extRatings = null
         try {
             coroutineScope {
                 val dDeferred = async { container.tmdbApi.loadMediaDetail(id, mediaType) }
@@ -162,6 +165,15 @@ fun DetailScreen(
                     selectedSeason = loaded.seasons.firstOrNull()?.seasonNumber ?: 1
                     container.repository.updateTimetableFromDetail(loaded)
                     container.pluginBridge.dispatchCardOpened(loaded.item)
+                    launch {
+                        extRatings = container.ratingsApi.fetchRatings(
+                            cardId = id,
+                            mediaType = mediaType,
+                            imdbId = loaded.item.imdbId,
+                            initialImdbRating = loaded.item.imdbRating,
+                            initialKpRating = loaded.item.kpRating
+                        )
+                    }
                 }
             }
         } catch (_: Exception) {
@@ -302,7 +314,7 @@ fun DetailScreen(
                 ) {
                     val backdrop = TmdbApi.imageUrl(d.item.backdropPath ?: d.item.posterPath, "w1280", settings)
                     if (backdrop.isNotBlank()) {
-                        SubcomposeAsyncImage(
+                        AsyncImage(
                             model = backdrop,
                             contentDescription = d.item.title,
                             contentScale = ContentScale.Crop,
@@ -327,7 +339,7 @@ fun DetailScreen(
                         verticalAlignment = Alignment.Bottom
                     ) {
                         val poster = TmdbApi.imageUrl(d.item.posterPath, settings.posterSize, settings)
-                        SubcomposeAsyncImage(
+                        AsyncImage(
                             model = poster,
                             contentDescription = d.item.title,
                             contentScale = ContentScale.Crop,
@@ -375,6 +387,20 @@ fun DetailScreen(
                                 onClick = {},
                                 icon = { Icon(Icons.Rounded.Star, contentDescription = null, tint = Color(0xFFFFC107), modifier = Modifier.size(16.dp)) },
                                 label = { Text("TMDB ${String.format(Locale.US, "%.1f", d.item.voteAverage)}") }
+                            )
+                        }
+                        val imdbScore = extRatings?.imdbRating ?: d.item.imdbRating
+                        if (!imdbScore.isNullOrBlank()) {
+                            SuggestionChip(
+                                onClick = {},
+                                label = { Text("IMDb $imdbScore") }
+                            )
+                        }
+                        val kpScore = extRatings?.kpRating ?: d.item.kpRating
+                        if (!kpScore.isNullOrBlank()) {
+                            SuggestionChip(
+                                onClick = {},
+                                label = { Text("КП $kpScore") }
                             )
                         }
                         if (d.item.year.isNotBlank()) {
@@ -479,7 +505,7 @@ fun DetailScreen(
                             pluginActions.forEach { act ->
                                 AssistChip(
                                     onClick = {
-                                        onOpenTorrents(d.item.mediaType, d.item.id, d.item.title, d.item.originalTitle, d.item.year)
+                                        container.pluginBridge.triggerAction(act.id)
                                     },
                                     label = { Text(act.title) },
                                     leadingIcon = { Icon(Icons.Rounded.Extension, contentDescription = null, modifier = Modifier.size(16.dp)) }
@@ -607,7 +633,7 @@ fun DetailScreen(
                             ) {
                                 val still = TmdbApi.imageUrl(ep.stillPath, "w300", settings)
                                 if (still.isNotBlank()) {
-                                    SubcomposeAsyncImage(
+                                    AsyncImage(
                                         model = still,
                                         contentDescription = ep.name,
                                         contentScale = ContentScale.Crop,
@@ -675,7 +701,7 @@ fun DetailScreen(
                                     .clickable { onOpenPerson(p.id) },
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                SubcomposeAsyncImage(
+                                AsyncImage(
                                     model = TmdbApi.imageUrl(p.profilePath, "w200", settings),
                                     contentDescription = p.name,
                                     contentScale = ContentScale.Crop,
@@ -935,6 +961,73 @@ fun DetailScreen(
             }
         )
     }
+
+    activePluginModal?.let { modal ->
+        ModalBottomSheet(
+            onDismissRequest = { container.pluginBridge.dismissModal(modal.modalId) }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(bottom = 20.dp)
+            ) {
+                Text(
+                    modal.title,
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (modal.message.isNotBlank() && modal.options.isEmpty()) {
+                    Text(
+                        modal.message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                    )
+                }
+                if (modal.options.isNotEmpty()) {
+                    androidx.compose.foundation.lazy.LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(360.dp)
+                    ) {
+                        items(modal.options, key = { "${modal.modalId}_${it.index}" }) { opt ->
+                            if (opt.isSeparator) {
+                                androidx.compose.material3.HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                            } else {
+                                ListItem(
+                                    headlineContent = {
+                                        Text(
+                                            opt.title,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    supportingContent = if (opt.subtitle.isNotBlank()) {
+                                        { Text(opt.subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                                    } else null,
+                                    trailingContent = if (opt.selected) {
+                                        {
+                                            Icon(
+                                                Icons.Rounded.CheckCircle,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    } else null,
+                                    modifier = Modifier.clickable {
+                                        container.pluginBridge.selectModalItem(modal.modalId, opt.index)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -987,7 +1080,7 @@ fun PersonDetailScreen(
                                 .padding(16.dp),
                             horizontalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
-                            SubcomposeAsyncImage(
+                            AsyncImage(
                                 model = TmdbApi.imageUrl(p.profilePath, "w300", settings),
                                 contentDescription = p.name,
                                 contentScale = ContentScale.Crop,

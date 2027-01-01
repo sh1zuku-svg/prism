@@ -37,6 +37,12 @@ class AppContainer(application: Application) {
     }
 
     val okHttpClient: OkHttpClient = OkHttpClient.Builder()
+        .dispatcher(
+            okhttp3.Dispatcher().apply {
+                maxRequests = 64
+                maxRequestsPerHost = 12
+            }
+        )
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .writeTimeout(25, TimeUnit.SECONDS)
@@ -48,6 +54,7 @@ class AppContainer(application: Application) {
     val mirrors = LampaMirrors(okHttpClient, settingsRepository)
     val tmdbApi = TmdbApi(okHttpClient, json, settingsRepository)
     val cubApi = CubApi(okHttpClient, json, settingsRepository, mirrors, tmdbApi)
+    val ratingsApi = com.lampa.nativeapp.data.remote.RatingsApi(okHttpClient, json)
     val repository = LampaRepository(database, settingsRepository, tmdbApi, cubApi, json) {
         com.lampa.nativeapp.widget.LampaContinueWidgetProvider.requestUpdate(application)
     }
@@ -63,12 +70,31 @@ class AppContainer(application: Application) {
     var isInPlayerScreen: Boolean = false
 }
 
-class LampaApplication : Application() {
+class LampaApplication : Application(), coil.ImageLoaderFactory {
     lateinit var container: AppContainer
         private set
 
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+    }
+
+    override fun newImageLoader(): coil.ImageLoader {
+        return coil.ImageLoader.Builder(this)
+            .okHttpClient(container.okHttpClient)
+            .memoryCache {
+                coil.memory.MemoryCache.Builder(this)
+                    .maxSizePercent(0.25)
+                    .build()
+            }
+            .diskCache {
+                coil.disk.DiskCache.Builder()
+                    .directory(cacheDir.resolve("coil_image_cache"))
+                    .maxSizeBytes(128L * 1024 * 1024)
+                    .build()
+            }
+            .crossfade(120)
+            .respectCacheHeaders(false)
+            .build()
     }
 }

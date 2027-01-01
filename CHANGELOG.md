@@ -2,6 +2,22 @@
 
 All notable changes in **Prism** (formerly *Lampa Native*) are documented here and automatically rendered inside the app update dialog and GitHub Releases.
 
+## [v1.2.0]
+### English
+- **Hybrid JS Extensions & Plugins Runtime:** Upgraded the embedded plugin engine (`PluginBridge`) with a jQuery-compatible DOM shim, CORS-bypassing OkHttp network proxy, persistent `Lampa.Storage`, and `Lampa.Select` / `Lampa.Modal` / `Lampa.Activity` / `Lampa.Player.playlist` integration — Lampa plugins now add working action buttons on movie pages, open native selection bottom sheets, and launch streams with playlists.
+- **Native Kinopoisk & IMDb Ratings:** Added automatic IMDb and Kinopoisk score lookup (via Wikidata + `rating.kinopoisk.ru`) directly on card detail screens without needing third-party plugins.
+- **144Hz & UI Performance Optimization:** Replaced heavy `SubcomposeAsyncImage` layouts with `AsyncImage` across all lists/grids, added global Coil memory (25%) + disk (128 MB) caching, shared single-decode `SettingsRepository` flows, marked data models `@Immutable`, enabled the display's maximum refresh rate mode (`preferredDisplayModeId`), and switched release builds to R8-optimized non-debuggable APKs (`assembleRelease`).
+
+### Українська
+- **Гібридний JS-рушій розширень і плагінів:** Оновлено `PluginBridge` з підтримкою jQuery/DOM-шиму, проксіюванням запитів через OkHttp (без CORS), постійним `Lampa.Storage` та інтеграцією `Lampa.Select` / `Lampa.Modal` / `Lampa.Activity` / `Lampa.Player.playlist` — кнопки плагінів тепер запускають нативні меню вибору озвучок/серій і плеєр із плейлистами.
+- **Нативні рейтинги Кінопошуку та IMDb:** Додано автоматичне завантаження оцінок IMDb та КП (Wikidata + `rating.kinopoisk.ru`) безпосередньо в картці фільму/серіалу.
+- **Оптимізація плавності та 144 Гц:** Замінено `SubcomposeAsyncImage` на `AsyncImage` у всіх списках і сітках, налаштовано кешування зображень Coil (25% RAM + 128 МБ диск), оптимізовано моделі (`@Immutable`) та потоки налаштувань, увімкнено максимальну частоту оновлення екрана й оптимізовані релізні збірки з R8 (`assembleRelease`).
+
+### Русский
+- **Гибридный JS-движок расширений и плагинов:** Прокачан `PluginBridge` — добавлен jQuery/DOM-шим, сетевой прокси через OkHttp (без CORS), сохранение `Lampa.Storage` и интеграция `Lampa.Select` / `Lampa.Modal` / `Lampa.Activity` / `Lampa.Player.playlist`. Кнопки плагинов на странице фильма теперь реально открывают нативные меню выбора, озвучки и плейлисты в плеере.
+- **Нативные рейтинги Кинопоиска и IMDb:** Карточки фильмов и сериалов автоматически подтягивают оценки IMDb и КП (через Wikidata + `rating.kinopoisk.ru`).
+- **Оптимизация плавности и 144 Гц:** Заменены тяжёлые `SubcomposeAsyncImage` на `AsyncImage` во всех каруселях и сетках, добавлен глобальный кэш Coil (25% RAM + 128 МБ диск), аннотация `@Immutable` на моделях, выбор максимальной герцовки дисплея (`preferredDisplayModeId`) и оптимизированные R8 релизные APK (`assembleRelease`).
+
 ## [v1.1.0]
 ### English
 - **Rebranded to Prism:** New project identity, faceted glass Prism app icon (adaptive + Material You monochrome + in-app badge), updated repository (`sh1zuku-svg/prism`), and dedicated **About Prism** info card explaining its roots as a ground-up native Material You reimagining of **Lampa** for smartphones.

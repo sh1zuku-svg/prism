@@ -37,6 +37,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,7 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
 import com.lampa.nativeapp.data.model.AppSettings
 import com.lampa.nativeapp.data.model.ContentRow
 import com.lampa.nativeapp.data.model.MediaItem
@@ -139,7 +140,11 @@ fun MediaCarouselRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(row.items, key = { "${row.id}_${it.uniqueKey}" }) { item ->
+            items(
+                items = row.items,
+                key = { "${row.id}_${it.uniqueKey}" },
+                contentType = { if (row.isWide || it.isWide) "wide" else "poster" }
+            ) { item ->
                 if (row.isWide || item.isWide) {
                     WideMediaCard(
                         item = item,
@@ -167,11 +172,12 @@ fun PosterMediaCard(
     modifier: Modifier = Modifier,
     width: Dp = 126.dp
 ) {
-    val posterUrl = TmdbApi.imageUrl(item.posterPath, settings.posterSize, settings)
+    val posterUrl = remember(item.posterPath, settings.posterSize, settings.useTmdbProxy, settings.tmdbProxyImage) {
+        TmdbApi.imageUrl(item.posterPath, settings.posterSize, settings)
+    }
     Column(
         modifier = modifier
             .width(width)
-            .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
     ) {
         Box(
@@ -182,27 +188,11 @@ fun PosterMediaCard(
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
         ) {
             if (posterUrl.isNotBlank()) {
-                SubcomposeAsyncImage(
+                AsyncImage(
                     model = posterUrl,
                     contentDescription = item.title,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                    loading = {
-                        Box(
-                            Modifier
-                                .fillMaxSize()
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                        )
-                    },
-                    error = {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Rounded.Movie,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                            )
-                        }
-                    }
+                    modifier = Modifier.fillMaxSize()
                 )
             } else {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -306,7 +296,9 @@ fun WideMediaCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val imgUrl = TmdbApi.imageUrl(item.backdropPath ?: item.posterPath, "w500", settings)
+    val imgUrl = remember(item.backdropPath, item.posterPath, settings.useTmdbProxy, settings.tmdbProxyImage) {
+        TmdbApi.imageUrl(item.backdropPath ?: item.posterPath, "w500", settings)
+    }
     Box(
         modifier = modifier
             .width(248.dp)
@@ -316,7 +308,7 @@ fun WideMediaCard(
             .clickable(onClick = onClick)
     ) {
         if (imgUrl.isNotBlank()) {
-            SubcomposeAsyncImage(
+            AsyncImage(
                 model = imgUrl,
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,

@@ -1,5 +1,6 @@
 package com.lampa.nativeapp.data.model
 
+import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -50,6 +51,7 @@ enum class StartPage(val key: String, val label: String) {
     MY_TORRENTS("mytorrents", "Мои торренты")
 }
 
+@Immutable
 @Serializable
 data class MenuItemConfig(
     val id: String,
@@ -58,6 +60,7 @@ data class MenuItemConfig(
     val order: Int = 0
 )
 
+@Immutable
 @Serializable
 data class AppSettings(
     // Theme & Material You

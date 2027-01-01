@@ -95,6 +95,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        enableHighRefreshRate()
         val container = (application as LampaApplication).container
         deepLinkRouteState.value = extractDeepLinkRoute(intent)
 
@@ -154,6 +155,30 @@ class MainActivity : ComponentActivity() {
                 .setAspectRatio(Rational(16, 9))
                 .build()
             runCatching { enterPictureInPictureMode(params) }
+        }
+    }
+
+    private fun enableHighRefreshRate() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        runCatching {
+            val display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display ?: windowManager.defaultDisplay
+            } else {
+                @Suppress("DEPRECATION")
+                windowManager.defaultDisplay
+            } ?: return
+            val currentMode = display.mode
+            val bestMode = display.supportedModes
+                .filter {
+                    it.physicalWidth == currentMode.physicalWidth &&
+                        it.physicalHeight == currentMode.physicalHeight
+                }
+                .maxByOrNull { it.refreshRate }
+            if (bestMode != null && bestMode.modeId != currentMode.modeId) {
+                val attrs = window.attributes
+                attrs.preferredDisplayModeId = bestMode.modeId
+                window.attributes = attrs
+            }
         }
     }
 
@@ -257,22 +282,37 @@ private fun LampaRootApp(
         container.pluginBridge.syncPlugins(installedPlugins.filter { it.enabled }.map { it.url })
     }
 
-    // Intercept play requests coming from JS plugins
+    // Intercept play requests and notifications coming from JS plugins
     LaunchedEffect(Unit) {
-        container.pluginBridge.playRequests.collect { req ->
-            if (settings.useExternalPlayer) {
-                val intent = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(Uri.parse(req.url), "video/*")
-                    if (settings.externalPlayerPackage.isNotBlank()) {
-                        setPackage(settings.externalPlayerPackage)
+        launch {
+            container.pluginBridge.playRequests.collect { req ->
+                if (req.playlist.isNotEmpty()) {
+                    val idx = req.playlist.indexOfFirst { it.streamUrl == req.url }.coerceAtLeast(0)
+                    container.activePlaybackQueue = PlaybackQueueContext(
+                        torrHash = "",
+                        items = req.playlist,
+                        currentIndex = idx
+                    )
+                }
+                if (settings.useExternalPlayer) {
+                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(Uri.parse(req.url), "video/*")
+                        if (settings.externalPlayerPackage.isNotBlank()) {
+                            setPackage(settings.externalPlayerPackage)
+                        }
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    runCatching { context.startActivity(intent) }
+                } else {
+                    LampaRoutes.player(req.url, req.title)?.let { route ->
+                        navController.navigate(route)
+                    }
                 }
-                runCatching { context.startActivity(intent) }
-            } else {
-                LampaRoutes.player(req.url, req.title)?.let { route ->
-                    navController.navigate(route)
-                }
+            }
+        }
+        launch {
+            container.pluginBridge.notifications.collect { msg ->
+                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
             }
         }
     }

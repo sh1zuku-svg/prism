@@ -8,9 +8,16 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.lampa.nativeapp.data.model.AppSettings
 import com.lampa.nativeapp.data.model.CubAccount
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -64,23 +71,41 @@ class SettingsRepository(
     private val keyUid = stringPreferencesKey("lampa_uid")
     private val keyMineReactions = stringPreferencesKey("mine_reactions_json")
 
-    val settingsFlow: Flow<AppSettings> = context.lampaDataStore.data.map { prefs ->
-        val raw = prefs[keySettings]
-        if (raw.isNullOrBlank()) {
-            AppSettings()
-        } else {
-            runCatching { json.decodeFromString<AppSettings>(raw) }.getOrDefault(AppSettings())
-        }
-    }
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO
+    )
 
-    val accountFlow: Flow<CubAccount> = context.lampaDataStore.data.map { prefs ->
-        val raw = prefs[keyAccount]
-        if (raw.isNullOrBlank()) {
-            CubAccount()
-        } else {
-            runCatching { json.decodeFromString<CubAccount>(raw) }.getOrDefault(CubAccount())
+    val settingsFlow: SharedFlow<AppSettings> = context.lampaDataStore.data
+        .map { prefs -> prefs[keySettings] }
+        .distinctUntilChanged()
+        .map { raw ->
+            if (raw.isNullOrBlank()) {
+                AppSettings()
+            } else {
+                runCatching { json.decodeFromString<AppSettings>(raw) }.getOrDefault(AppSettings())
+            }
         }
-    }
+        .shareIn(
+            scope = scope,
+            started = SharingStarted.Eagerly,
+            replay = 1
+        )
+
+    val accountFlow: SharedFlow<CubAccount> = context.lampaDataStore.data
+        .map { prefs -> prefs[keyAccount] }
+        .distinctUntilChanged()
+        .map { raw ->
+            if (raw.isNullOrBlank()) {
+                CubAccount()
+            } else {
+                runCatching { json.decodeFromString<CubAccount>(raw) }.getOrDefault(CubAccount())
+            }
+        }
+        .shareIn(
+            scope = scope,
+            started = SharingStarted.Eagerly,
+            replay = 1
+        )
 
     suspend fun currentSettings(): AppSettings = settingsFlow.first()
 

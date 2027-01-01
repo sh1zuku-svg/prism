@@ -1,5 +1,6 @@
 package com.lampa.nativeapp.data.model
 
+import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
 
 enum class MediaType(val apiValue: String) {
@@ -12,12 +13,14 @@ enum class CatalogSource(val id: String, val label: String) {
     CUB("cub", "CUB")
 }
 
+@Immutable
 @Serializable
 data class GenreItem(
     val id: Int,
     val name: String
 )
 
+@Immutable
 @Serializable
 data class CompanyInfo(
     val id: Int,
@@ -26,6 +29,7 @@ data class CompanyInfo(
     val originCountry: String? = null
 )
 
+@Immutable
 @Serializable
 data class MediaItem(
     val id: Int,
@@ -59,6 +63,7 @@ data class MediaItem(
         get() = "${mediaType.apiValue}_$id"
 }
 
+@Immutable
 @Serializable
 data class SubscribeBadge(
     val season: Int = 0,
@@ -66,6 +71,7 @@ data class SubscribeBadge(
     val voice: String = ""
 )
 
+@Immutable
 data class ContentRow(
     val id: String,
     val title: String,
@@ -83,6 +89,7 @@ enum class RowIconType {
     NONE, FIRE, TOP, STAR, COLLECTION, PERSON, CONTINUE
 }
 
+@Immutable
 data class PagedResult<T>(
     val page: Int,
     val totalPages: Int,
@@ -90,12 +97,14 @@ data class PagedResult<T>(
     val results: List<T>
 )
 
+@Immutable
 @Serializable
 data class ReactionItem(
     val type: String,
     val counter: Int
 )
 
+@Immutable
 @Serializable
 data class VideoTrailer(
     val id: String,
@@ -109,6 +118,7 @@ data class VideoTrailer(
         get() = "https://www.youtube.com/watch?v=$key"
 }
 
+@Immutable
 @Serializable
 data class CastMember(
     val id: Int,
@@ -118,6 +128,7 @@ data class CastMember(
     val job: String = ""
 )
 
+@Immutable
 @Serializable
 data class SeasonSummary(
     val id: Int = 0,
@@ -128,6 +139,7 @@ data class SeasonSummary(
     val posterPath: String? = null
 )
 
+@Immutable
 @Serializable
 data class EpisodeInfo(
     val id: Int = 0,
@@ -142,6 +154,7 @@ data class EpisodeInfo(
     val isUpcoming: Boolean = false
 )
 
+@Immutable
 @Serializable
 data class CommentItem(
     val id: Long = 0,
@@ -152,6 +165,7 @@ data class CommentItem(
     val likes: Int = 0
 )
 
+@Immutable
 data class MediaDetail(
     val item: MediaItem,
     val tagline: String = "",

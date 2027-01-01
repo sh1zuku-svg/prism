@@ -68,7 +68,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
 import com.lampa.nativeapp.AppContainer
 import com.lampa.nativeapp.data.model.AppSettings
 import com.lampa.nativeapp.data.model.BookmarkType
@@ -229,7 +229,7 @@ fun HistoryScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            SubcomposeAsyncImage(
+                            AsyncImage(
                                 model = TmdbApi.imageUrl(item.posterPath, settings.posterSize, settings),
                                 contentDescription = item.title,
                                 contentScale = ContentScale.Crop,
@@ -317,7 +317,7 @@ fun TimetableScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                SubcomposeAsyncImage(
+                                AsyncImage(
                                     model = TmdbApi.imageUrl(ep.posterPath ?: ep.stillPath, "w200", settings),
                                     contentDescription = ep.seriesName,
                                     contentScale = ContentScale.Crop,
