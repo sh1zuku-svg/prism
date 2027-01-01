@@ -57,6 +57,18 @@ All core Lampa integrations — **TMDB**, **CUB**, **TorrServer**, **Jackett / P
 
 ---
 
+## Plugin Development
+
+Prism includes a hybrid JS runtime ([`PluginBridge`](app/src/main/java/com/lampa/nativeapp/plugin/PluginBridge.kt)) that translates Lampa-compatible plugins into native Material 3 buttons, selection bottom sheets, dialogs, and Media3 playlists — with CORS-free `OkHttpClient` networking and persistent `Lampa.Storage`.
+
+- Read the **[Plugin Developer Guide](docs/plugins-guide.md)** for supported APIs, lifecycle events, and limitations.
+- Try or fork the **[Example Plugin (`prism-hello-plugin.js`)](docs/examples/prism-hello-plugin.js)**:
+  ```
+  https://raw.githubusercontent.com/sh1zuku-svg/prism/main/docs/examples/prism-hello-plugin.js
+  ```
+
+---
+
 ## Build From Source
 
 ```bash
