@@ -110,10 +110,13 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -236,11 +239,13 @@ fun PlayerScreen(
     var hudFeedbackIsVolume by remember { mutableStateOf(false) }
     var hudFeedbackIsBrightness by remember { mutableStateOf(false) }
     var liveStats by remember { mutableStateOf<TorrServerClient.TorrServerLiveStats?>(null) }
+    var audioUnsupportedMsg by remember { mutableStateOf<String?>(null) }
 
     val exoPlayer = remember(
         settings.torrserverAuthEnabled,
         settings.torrserverLogin,
-        settings.torrserverPassword
+        settings.torrserverPassword,
+        settings.tmdbLanguage
     ) {
         val headers = buildMap {
             if (settings.torrserverAuthEnabled && settings.torrserverLogin.isNotBlank()) {
@@ -252,19 +257,37 @@ fun PlayerScreen(
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setDefaultRequestProperties(headers)
+
+        val renderersFactory = DefaultRenderersFactory(context)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+
+        val trackSelector = DefaultTrackSelector(context).apply {
+            parameters = buildUponParameters()
+                .setPreferredAudioLanguage(settings.tmdbLanguage.ifBlank { "ru" })
+                .setAllowAudioMixedMimeTypeAdaptiveness(true)
+                .setAllowAudioMixedChannelCountAdaptiveness(true)
+                .setExceedAudioConstraintsIfNecessary(true)
+                .build()
+        }
+
         val audioAttrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
-        ExoPlayer.Builder(context)
+
+        ExoPlayer.Builder(context, renderersFactory)
+            .setTrackSelector(trackSelector)
             .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
             .setAudioAttributes(audioAttrs, true)
-            .build()
+            .build().apply {
+                volume = 1.0f
+            }
     }
 
     // Load active item when episode index changes
     LaunchedEffect(exoPlayer, currentItem.streamUrl) {
         playerError = null
+        audioUnsupportedMsg = null
         nextCountdownSec = null
         isBuffering = true
         val mediaItem = MediaItem.Builder()
@@ -308,6 +331,16 @@ fun PlayerScreen(
 
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                val audioGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+                if (audioGroups.isNotEmpty() && audioGroups.none { it.isSupported }) {
+                    val mime = audioGroups.firstOrNull()?.getTrackFormat(0)?.sampleMimeType ?: "неизвестный"
+                    audioUnsupportedMsg = "Аудиокодек ($mime) не поддерживается — попробуйте внешний плеер"
+                } else {
+                    audioUnsupportedMsg = null
+                }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -611,6 +644,23 @@ fun PlayerScreen(
                         }
                         Text(msg, color = Color.White, style = MaterialTheme.typography.labelLarge)
                     }
+                }
+            }
+            audioUnsupportedMsg?.let { msg ->
+                Surface(
+                    onClick = { openExternalPlayer() },
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 64.dp)
+                ) {
+                    Text(
+                        text = msg,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                    )
                 }
             }
         }
@@ -1013,18 +1063,32 @@ private fun TrackPickerDialog(
                 } else {
                     groups.forEachIndexed { idx, group ->
                         val format = group.getTrackFormat(0)
-                        val label = listOfNotNull(
-                            format.label,
-                            format.language?.uppercase()
-                        ).joinToString(" • ").ifBlank { "Дорожка ${idx + 1}" }
-                        TextButton(onClick = {
-                            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                                .buildUpon()
-                                .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
-                                .build()
-                            onDismiss()
-                        }) {
-                            Text(label)
+                        val codec = format.sampleMimeType?.substringAfter('/')?.uppercase()
+                        val ch = if (format.channelCount > 0) "${format.channelCount}ch" else null
+                        val selected = group.isSelected
+                        val supported = group.isSupported
+                        val label = buildString {
+                            append(
+                                listOfNotNull(
+                                    format.label,
+                                    format.language?.uppercase(),
+                                    codec,
+                                    ch
+                                ).joinToString(" • ").ifBlank { "Дорожка ${idx + 1}" }
+                            )
+                            if (!supported) append(" (не поддерживается)")
+                        }
+                        TextButton(
+                            enabled = supported,
+                            onClick = {
+                                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                    .buildUpon()
+                                    .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
+                                    .build()
+                                onDismiss()
+                            }
+                        ) {
+                            Text(if (selected) "✓ $label" else label)
                         }
                     }
                 }
