@@ -59,6 +59,7 @@ import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Lock
@@ -69,6 +70,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
@@ -84,6 +86,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -98,6 +101,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -297,6 +301,8 @@ fun PlayerScreen(
     var showAudioDialog by remember { mutableStateOf(false) }
     var showSubtitleDialog by remember { mutableStateOf(false) }
     var showEpisodesDialog by remember { mutableStateOf(false) }
+    var showPcCastDialog by remember { mutableStateOf(false) }
+    var showOnlineSubsDialog by remember { mutableStateOf(false) }
     var resumePromptPosMs by remember { mutableStateOf<Long?>(null) }
     var externalPlayerError by remember { mutableStateOf(false) }
 
@@ -1341,11 +1347,56 @@ fun PlayerScreen(
             title = strings.subtitles,
             exoPlayer = exoPlayer,
             trackType = C.TRACK_TYPE_TEXT,
+            onSearchOnlineSubtitles = {
+                showSubtitleDialog = false
+                showOnlineSubsDialog = true
+            },
             onPickExternalSubtitle = {
                 showSubtitleDialog = false
                 subtitlePickerLauncher.launch(arrayOf("application/x-subrip", "text/vtt", "text/plain", "*/*"))
             },
             onDismiss = { showSubtitleDialog = false }
+        )
+    }
+
+    if (showOnlineSubsDialog) {
+        OnlineSubtitlePickerDialog(
+            tmdbId = cardId,
+            mediaType = mediaType,
+            season = currentItem.season,
+            episode = currentItem.episode,
+            onSelect = { sub ->
+                showOnlineSubsDialog = false
+                CoroutineScope(SupervisorJob() + Dispatchers.Main).launch {
+                    Toast.makeText(context, "Загрузка субтитров...", Toast.LENGTH_SHORT).show()
+                    val uri = com.lampa.nativeapp.data.remote.OnlineSubtitleClient.downloadToCache(context, sub)
+                    if (uri != null) {
+                        pendingSubSeekMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                        externalSubtitleUri = uri
+                    } else {
+                        Toast.makeText(context, "Не удалось загрузить субтитры", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            onDismiss = { showOnlineSubsDialog = false }
+        )
+    }
+
+    if (showPcCastDialog) {
+        PcCastDialog(
+            streamUrl = currentItem.streamUrl,
+            title = currentItem.title,
+            cardId = cardId,
+            mediaType = mediaType,
+            season = currentItem.season,
+            episode = currentItem.episode,
+            torrHash = queueContext?.torrHash.orEmpty(),
+            onSent = {
+                showPcCastDialog = false
+                exoPlayer.pause()
+                Toast.makeText(context, "Отправлено в Prism Desktop", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showPcCastDialog = false }
         )
     }
 }
@@ -1359,6 +1410,7 @@ private fun TrackPickerDialog(
     trackType: Int,
     audioBoostDb: Float = 0f,
     onAudioBoostChange: ((Float) -> Unit)? = null,
+    onSearchOnlineSubtitles: (() -> Unit)? = null,
     onPickExternalSubtitle: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
@@ -1385,6 +1437,16 @@ private fun TrackPickerDialog(
                                 label = { Text(label) }
                             )
                         }
+                    }
+                }
+                if (trackType == C.TRACK_TYPE_TEXT && onSearchOnlineSubtitles != null) {
+                    Button(
+                        onClick = onSearchOnlineSubtitles,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Найти субтитры онлайн")
                     }
                 }
                 if (trackType == C.TRACK_TYPE_TEXT && onPickExternalSubtitle != null) {
@@ -1437,6 +1499,161 @@ private fun TrackPickerDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) { Text(strings.close) }
+        }
+    )
+}
+
+@Composable
+private fun OnlineSubtitlePickerDialog(
+    tmdbId: Int,
+    mediaType: MediaType,
+    season: Int,
+    episode: Int,
+    onSelect: (com.lampa.nativeapp.data.remote.OnlineSubtitleItem) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var loading by remember { mutableStateOf(true) }
+    var items by remember { mutableStateOf<List<com.lampa.nativeapp.data.remote.OnlineSubtitleItem>>(emptyList()) }
+
+    LaunchedEffect(tmdbId, season, episode) {
+        loading = true
+        items = com.lampa.nativeapp.data.remote.OnlineSubtitleClient.search(tmdbId, mediaType, season, episode)
+        loading = false
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Поиск субтитров онлайн") },
+        text = {
+            if (loading) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                    Text("Поиск по базе TMDB...")
+                }
+            } else if (items.isEmpty()) {
+                Text("Субтитры для этого видео не найдены.")
+            } else {
+                LazyColumn(modifier = Modifier.heightIn(max = 320.dp)) {
+                    itemsIndexed(items.take(25)) { _, sub ->
+                        TextButton(
+                            onClick = { onSelect(sub) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                "[${sub.language.uppercase()}] ${sub.displayName} (${sub.format})",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Закрыть") }
+        }
+    )
+}
+
+@Composable
+private fun PcCastDialog(
+    streamUrl: String,
+    title: String,
+    cardId: Int,
+    mediaType: MediaType,
+    season: Int,
+    episode: Int,
+    torrHash: String,
+    onSent: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var scanning by remember { mutableStateOf(true) }
+    var targets by remember { mutableStateOf<List<com.lampa.nativeapp.data.remote.LanDesktopTarget>>(emptyList()) }
+    var manualIp by remember { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        scanning = true
+        targets = com.lampa.nativeapp.data.remote.LanCastClient.discoverDesktops()
+        scanning = false
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Отправить на ПК") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (scanning) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                        Text("Поиск Prism Desktop в Wi-Fi...")
+                    }
+                } else if (targets.isEmpty()) {
+                    Text(
+                        "ПК не найден автоматически. Убедитесь, что Prism Desktop запущен в той же сети Wi-Fi, или введите IP вручную:",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                } else {
+                    targets.forEach { t ->
+                        Button(
+                            onClick = {
+                                if (sending) return@Button
+                                sending = true
+                                scope.launch {
+                                    val ok = com.lampa.nativeapp.data.remote.LanCastClient.sendToDesktop(
+                                        t.ip, t.port, streamUrl, title, cardId, mediaType, season, episode, torrHash
+                                    )
+                                    sending = false
+                                    if (ok) onSent() else Toast.makeText(context, "Не удалось подключиться к ПК", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Rounded.Computer, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("${t.name} (${t.ip})")
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = manualIp,
+                    onValueChange = { manualIp = it },
+                    label = { Text("IP-адрес ПК (например 192.168.1.15)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = manualIp.isNotBlank() && !sending,
+                onClick = {
+                    val raw = manualIp.trim()
+                    val parts = raw.split(":")
+                    val ip = parts[0]
+                    val port = parts.getOrNull(1)?.toIntOrNull() ?: 8195
+                    sending = true
+                    scope.launch {
+                        val ok = com.lampa.nativeapp.data.remote.LanCastClient.sendToDesktop(
+                            ip, port, streamUrl, title, cardId, mediaType, season, episode, torrHash
+                        )
+                        sending = false
+                        if (ok) onSent() else Toast.makeText(context, "Не удалось подключиться к $ip:$port", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            ) { Text("Отправить") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
         }
     )
 }

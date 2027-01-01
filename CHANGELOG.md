@@ -2,6 +2,22 @@
 
 All notable changes in **Prism** (formerly *Lampa Native*) are documented here and automatically rendered inside the app update dialog and GitHub Releases.
 
+## [v1.5.0]
+### English
+- **Play on PC (Wi-Fi LAN Cast):** Added automatic local network discovery (`LanCastClient`) and an **Отправить на ПК** button in the player top bar to hand off any stream directly to **Prism Desktop** on the same Wi-Fi (or via manual IP).
+- **Online Subtitle Search:** Added **Найти субтитры онлайн** inside the player's Subtitles dialog to search and load `.srt`/`.vtt` subtitles by TMDB ID & episode without leaving the player.
+- **Downloads Cleanup:** Added a one-tap **Удалить просмотренные** action in the Downloads Manager menu to automatically remove completed downloads already watched (>= 90%).
+
+### Українська
+- **Надіслати на ПК (Wi-Fi LAN Cast):** Додано автопошук **Prism Desktop** у локальній мережі та кнопку в плеєрі для миттєвої передачі потоку на комп'ютер.
+- **Онлайн-пошук субтитрів:** Нова кнопка у діалозі субтитрів для пошуку та завантаження `.srt`/`.vtt` за TMDB ID прямо під час перегляду.
+- **Очищення завантажень:** Додано пункт «Удалить просмотренные» у меню менеджера завантажень (видаляє завершені файли з прогресом >= 90%).
+
+### Русский
+- **Отправка видео на ПК (Wi-Fi LAN Cast):** Добавлен автопоиск **Prism Desktop** в локальной сети (и ручной ввод IP) с кнопкой в верхней панели плеера для мгновенного переноса просмотра с телефона на компьютер.
+- **Поиск субтитров онлайн:** В меню субтитров плеера появилась кнопка **Найти субтитры онлайн** — поиск и загрузка `.srt`/`.vtt` по TMDB ID и номеру серии прямо во время просмотра.
+- **Очистка просмотренных загрузок:** В меню менеджера загрузок добавлен пункт **Удалить просмотренные** для быстрого удаления завершённых фильмов и серий с прогрессом >= 90%.
+
 ## [v1.4.0]
 ### English
 - **Full Resumable Download Manager:** Built a persistent Room-backed download queue (`PrismDownloadManager`) with HTTP `Range` pause/resume, HLS `.m3u8` VOD segment downloading (including AES-128), live speed & ETA, `All / Active / Completed / Failed` filter tabs, Pause All / Resume All, Wi-Fi-only toggle, storage usage meter, external player / share support, and one-tap export to public `Downloads/Prism`.

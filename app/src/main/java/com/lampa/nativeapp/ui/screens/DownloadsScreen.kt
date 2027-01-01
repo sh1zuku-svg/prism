@@ -185,6 +185,36 @@ fun DownloadsScreen(
                                     }
                                 )
                             }
+                            if (downloads.any { it.status == DownloadStatus.COMPLETED && it.cardId > 0 }) {
+                                DropdownMenuItem(
+                                    text = { Text("Удалить просмотренные") },
+                                    leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
+                                    onClick = {
+                                        topMenuOpen = false
+                                        scope.launch {
+                                            val timelines = container.database.timelineDao().getAll()
+                                            val watchedKeys = timelines.filter { it.percent >= 90 }.map { it.timelineKey }.toSet()
+                                            var removed = 0
+                                            downloads.filter { it.status == DownloadStatus.COMPLETED && it.cardId > 0 }.forEach { d ->
+                                                val key = if (d.mediaType == "tv" && d.season > 0 && d.episode > 0) {
+                                                    "tv_${d.cardId}_s${d.season}_e${d.episode}"
+                                                } else {
+                                                    "${d.mediaType}_${d.cardId}"
+                                                }
+                                                if (key in watchedKeys) {
+                                                    container.downloadManager.delete(d.id, deleteFile = true)
+                                                    removed++
+                                                }
+                                            }
+                                            Toast.makeText(
+                                                context,
+                                                if (removed > 0) "Удалено просмотренных: $removed" else "Просмотренных загрузок нет",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    }
+                                )
+                            }
                         }
                     }
                 }
