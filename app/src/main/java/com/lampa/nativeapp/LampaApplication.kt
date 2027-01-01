@@ -63,6 +63,8 @@ class AppContainer(application: Application) {
     val torrServer = TorrServerClient(okHttpClient, json, settingsRepository)
     val pluginBridge = PluginBridge(application, okHttpClient, json)
     val appUpdater = AppUpdater(application, okHttpClient, json)
+    val trackerSync = com.lampa.nativeapp.data.remote.TrackerSyncClient(okHttpClient, json)
+    val dlnaCast = com.lampa.nativeapp.data.remote.DlnaCastClient(okHttpClient)
     val downloadManager = com.lampa.nativeapp.data.remote.PrismDownloadManager(
         context = application,
         okHttpClient = okHttpClient,

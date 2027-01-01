@@ -115,9 +115,20 @@ fun TorrentsScreen(
     var searchQuery by rememberSaveable { mutableStateOf(title.trim().ifBlank { originalTitle.trim() }) }
     var rawResults by remember { mutableStateOf<List<TorrentResult>>(emptyList()) }
     var filterState by remember { mutableStateOf(TorrentFilterState()) }
+    var defaultsApplied by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var sortMenuOpen by remember { mutableStateOf(false) }
+
+    LaunchedEffect(settings.defaultTorrentSort, settings.hideCamRipTorrents) {
+        if (!defaultsApplied) {
+            filterState = filterState.copy(
+                sort = settings.defaultTorrentSort,
+                hideCamRip = settings.hideCamRipTorrents
+            )
+            defaultsApplied = true
+        }
+    }
 
     var searchJob by remember { mutableStateOf<Job?>(null) }
     var addTorrentJob by remember { mutableStateOf<Job?>(null) }
@@ -175,19 +186,30 @@ fun TorrentsScreen(
         triggerSearch(searchQuery)
     }
 
-    val filtered = remember(rawResults, filterState) {
+    val preferredVoicesLower = remember(settings.preferredTorrentVoices) {
+        settings.preferredTorrentVoices.map { it.trim().lowercase() }.filter { it.isNotBlank() }.toSet()
+    }
+
+    val filtered = remember(rawResults, filterState, preferredVoicesLower) {
         rawResults.filter { t ->
+            if (filterState.hideCamRip && t.parsed.isCamRip) return@filter false
             if (filterState.quality.isNotEmpty() && t.parsed.quality !in filterState.quality) return@filter false
             if (filterState.hdr == true && !t.parsed.hdr) return@filter false
             if (filterState.dolbyVision != null && t.parsed.dolbyVision.isBlank()) return@filter false
             if (filterState.subtitles == true && !t.parsed.hasSubtitles) return@filter false
             if (filterState.is3d == true && !t.parsed.is3d) return@filter false
             if (filterState.voices.isNotEmpty() && filterState.voices.none { it in t.parsed.voices }) return@filter false
+            if (filterState.languages.isNotEmpty() && filterState.languages.none { it in t.parsed.languages }) return@filter false
             if (filterState.trackers.isNotEmpty() && t.tracker !in filterState.trackers) return@filter false
             true
         }.let { list ->
             when (filterState.sort) {
-                TorrentSort.POPULAR -> list.sortedByDescending { it.seeders * 2 + (if (it.parsed.quality == "4k") 15 else 0) }
+                TorrentSort.POPULAR -> list.sortedByDescending { t ->
+                    val prefBonus = if (preferredVoicesLower.isNotEmpty() && t.parsed.voices.any { it.lowercase() in preferredVoicesLower }) 500 else 0
+                    val qualityBonus = if (t.parsed.quality == "4k") 15 else 0
+                    val camPenalty = if (t.parsed.isCamRip) -200 else 0
+                    t.seeders * 2 + qualityBonus + prefBonus + camPenalty
+                }
                 TorrentSort.SEEDERS -> list.sortedByDescending { it.seeders }
                 TorrentSort.SIZE -> list.sortedByDescending { it.sizeBytes }
                 TorrentSort.NAME -> list.sortedBy { it.title }
@@ -199,7 +221,10 @@ fun TorrentsScreen(
     }
 
     val availableVoices = remember(rawResults) {
-        rawResults.flatMap { it.parsed.voices }.distinct().take(10)
+        rawResults.flatMap { it.parsed.voices }.distinct().take(12)
+    }
+    val availableLanguages = remember(rawResults) {
+        rawResults.flatMap { it.parsed.languages }.distinct().take(6)
     }
 
     fun launchExternalUri(uriString: String, mime: String? = null) {
@@ -437,6 +462,13 @@ fun TorrentsScreen(
                         )
                     }
                 }
+                item("no_cam") {
+                    FilterChip(
+                        selected = filterState.hideCamRip,
+                        onClick = { filterState = filterState.copy(hideCamRip = !filterState.hideCamRip) },
+                        label = { Text("Без CAMRip") }
+                    )
+                }
                 item("hdr") {
                     FilterChip(
                         selected = filterState.hdr == true,
@@ -458,15 +490,27 @@ fun TorrentsScreen(
                         label = { Text("Субтитры") }
                     )
                 }
+                items(availableLanguages, key = { "lang_$it" }) { lang ->
+                    val sel = lang in filterState.languages
+                    FilterChip(
+                        selected = sel,
+                        onClick = {
+                            val next = if (sel) filterState.languages - lang else filterState.languages + lang
+                            filterState = filterState.copy(languages = next)
+                        },
+                        label = { Text(lang) }
+                    )
+                }
                 items(availableVoices, key = { "v_$it" }) { voice ->
                     val sel = voice in filterState.voices
+                    val isFav = voice.lowercase() in preferredVoicesLower
                     FilterChip(
                         selected = sel,
                         onClick = {
                             val next = if (sel) filterState.voices - voice else filterState.voices + voice
                             filterState = filterState.copy(voices = next)
                         },
-                        label = { Text(voice) }
+                        label = { Text(if (isFav) "★ $voice" else voice) }
                     )
                 }
             }
@@ -530,10 +574,18 @@ fun TorrentsScreen(
                     modifier = Modifier.fillMaxSize()
                 ) {
                     itemsIndexed(filtered, key = { idx, t -> "${idx}_${t.hash}_${t.tracker}" }) { _, torrent ->
+                        val hasPreferredVoice = preferredVoicesLower.isNotEmpty() &&
+                            torrent.parsed.voices.any { it.lowercase() in preferredVoicesLower }
                         Card(
                             onClick = { handleTorrentSelect(torrent) },
                             shape = RoundedCornerShape(18.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (hasPreferredVoice) {
+                                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainer
+                                }
+                            )
                         ) {
                             Column(
                                 modifier = Modifier
@@ -575,10 +627,14 @@ fun TorrentsScreen(
                                     }
                                     if (torrent.parsed.hdr) TorrentBadge("HDR")
                                     if (torrent.parsed.dolbyVision.isNotBlank()) TorrentBadge("DV")
+                                    if (torrent.parsed.isCamRip) TorrentBadge("CAMRip")
                                     TorrentBadge(torrent.sizeFormatted)
                                     TorrentBadge("▲ ${torrent.seeders} / ▼ ${torrent.peers}")
                                     if (torrent.tracker.isNotBlank()) TorrentBadge(torrent.tracker)
-                                    torrent.parsed.voices.take(2).forEach { TorrentBadge(it) }
+                                    torrent.parsed.voices.take(2).forEach { v ->
+                                        val fav = v.lowercase() in preferredVoicesLower
+                                        TorrentBadge(if (fav) "★ $v" else v, highlight = fav)
+                                    }
                                 }
                             }
                         }

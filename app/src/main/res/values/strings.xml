@@ -1,4 +1,8 @@
 <resources>
     <string name="app_name">Prism</string>
     <string name="widget_description">Продолжить просмотр фильмов и сериалов (Material You)</string>
+    <string name="shortcut_search">Поиск</string>
+    <string name="shortcut_downloads">Загрузки</string>
+    <string name="shortcut_bookmarks">Закладки</string>
+    <string name="shortcut_history">История</string>
 </resources>

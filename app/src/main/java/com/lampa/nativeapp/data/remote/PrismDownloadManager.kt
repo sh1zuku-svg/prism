@@ -288,6 +288,16 @@ class PrismDownloadManager(
         }
     }
 
+    suspend fun enqueueSmartNextIfEligible(request: DownloadRequest): Boolean = withContext(Dispatchers.IO) {
+        val settings = settingsRepository.currentSettings()
+        if (!settings.smartDownloadsEnabled) return@withContext false
+        if (!computeUnmeteredState()) return@withContext false
+        val cleanUrl = request.url.trim()
+        if (cleanUrl.isBlank()) return@withContext false
+        if (downloadDao.findByUrl(cleanUrl) != null) return@withContext false
+        enqueue(request).isSuccess
+    }
+
     suspend fun pause(id: Long) = withContext(Dispatchers.IO) {
         activeJobs.remove(id)?.cancel()
         downloadDao.updateStatus(id, DownloadStatus.PAUSED, null)
@@ -457,6 +467,9 @@ class PrismDownloadManager(
                     }
                 }
                 activeJobs[item.id] = job
+            }
+            if (activeJobs.isNotEmpty()) {
+                com.lampa.nativeapp.service.PrismDownloadForegroundService.ensureRunning(context)
             }
         }
     }
@@ -738,12 +751,13 @@ class PrismDownloadManager(
             builder.header("User-Agent", TorrentParserClient.BROWSER_USER_AGENT)
         }
         val torrBase = normalizeBaseUrl(settings.activeTorrServerUrl)
-        if (settings.torrserverAuthEnabled &&
-            settings.torrserverLogin.isNotBlank() &&
+        val (authEnabled, authLogin, authPass) = settings.effectiveTorrServerAuth()
+        if (authEnabled &&
+            authLogin.isNotBlank() &&
             torrBase.isNotBlank() &&
             url.startsWith(torrBase, ignoreCase = true)
         ) {
-            val raw = "${settings.torrserverLogin}:${settings.torrserverPassword}"
+            val raw = "$authLogin:$authPass"
             val enc = Base64.encodeToString(raw.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
             builder.header("Authorization", "Basic $enc")
         }

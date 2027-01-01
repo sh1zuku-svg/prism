@@ -9,7 +9,8 @@ data class ParsedTorrentInfo(
     val voices: List<String> = emptyList(),
     val languages: List<String> = emptyList(),
     val seasons: List<Int> = emptyList(),
-    val year: String = ""
+    val year: String = "",
+    val isCamRip: Boolean = false
 )
 
 data class TorrentResult(
@@ -48,6 +49,7 @@ data class TorrentFilterState(
     val seasons: Set<Int> = emptySet(),
     val languages: Set<String> = emptySet(),
     val is3d: Boolean? = null,
+    val hideCamRip: Boolean = false,
     val sort: TorrentSort = TorrentSort.POPULAR
 )
 

@@ -43,6 +43,7 @@ object TorrentTitleParser {
 
         val seasons = parseSeasons(lower)
         val year = Regex("""\b(19\d{2}|20[0-3]\d)\b""").find(lower)?.value.orEmpty()
+        val isCamRip = Regex("""\b(hdcamrip|camrip|hdcam|cam|telesync|hdts|tsrip|ts|telecine|tc|dvdscr|scr|экранка)\b""").containsMatchIn(lower)
 
         return ParsedTorrentInfo(
             quality = quality,
@@ -53,7 +54,8 @@ object TorrentTitleParser {
             voices = voices,
             languages = languages,
             seasons = seasons,
-            year = year
+            year = year,
+            isCamRip = isCamRip
         )
     }
 

@@ -2,6 +2,25 @@
 
 All notable changes in **Prism** (formerly *Lampa Native*) are documented here and automatically rendered inside the app update dialog and GitHub Releases.
 
+## [v1.6.0]
+### English
+- **Cinema Player Pro Upgrades:** Added **Sleep Timer** (15/30/45/60 min or end of episode), **Night Mode Sound (DRC)** in [`CleanGainAudioProcessor`](app/src/main/java/com/lampa/nativeapp/player/CleanGainAudioProcessor.kt) to boost quiet dialogue and tame loud explosions, **Subtitle Sync (`-0.5s .. +0.5s`)**, customizable subtitle color & bottom offset, configurable intro-skip duration, **AniSkip** OP/ED auto-detection via Shikimori, and **MediaSession notification shade & lock-screen controls**.
+- **PC Remote Control, Wi-Fi Handoff Sync & Smart TV DLNA:** Upgraded Cast into a unified device hub supporting **Prism Desktop Wi-Fi Remote Control**, **bidirectional Wi-Fi backup sync** (bookmarks, timelines, plugins, search history), and direct **Smart TV UPnP/DLNA** SSDP casting.
+- **Foreground Download Service, Smart Downloads & Torrent Filters:** Added a `dataSync` Android **Foreground Service** to prevent OEM battery savers from killing active downloads, **Smart Downloads** (auto-downloads next episode on Wi-Fi), **Hide CAMRip/TS** toggle, language chips, preferred studio highlighting (`★`), and default sort preferences.
+- **Trakt.tv, Shikimori, TorrServer Profiles, Watch Stats & Shortcuts:** Added Trakt.tv Device Code login / watchlist import / auto-scrobble, Shikimori anime ratings & episode tracking, multi-profile **TorrServer** switcher (`Home / VPS`), cross-platform Android ↔ Desktop JSON backups, **Watch Statistics** summary card, and launcher **App Shortcuts** (`Search`, `Downloads`, `Bookmarks`, `History`).
+
+### Українська
+- **Оновлений плеєр:** Додано **таймер сну** (`15/30/45/60 хв` або в кінці серії), **нічний режим звуку (DRC)** для вирівнювання тихих діалогів і гучних сцен, **синхронізацію субтитрів (`-0.5s .. +0.5s`)**, колір і відступ субтитрів, налаштування кроку пропуску заставки, **AniSkip** для аніме (через Shikimori) та **медіа-керування у шторці й на екрані блокування**.
+- **Пульт ПК, Wi-Fi Sync і Smart TV DLNA:** Єдине меню трансляції для відправки потоку та керування **Prism Desktop** як пультом, **двосторонньої синхронізації через Wi-Fi** (закладки, таймкоди, плагіни, історія) та трансляції на **Smart TV через DLNA/UPnP**.
+- **Foreground Service, Smart Downloads і фільтри торентів:** Винесено активні завантаження у системний **Foreground Service** (MIUI/HyperOS/OneUI більше не переривають завантаження), додано **Smart Downloads** (автозавантаження наступної серії по Wi-Fi), фільтр «Без CAMRip», мови, виділення улюблених озвучок (`★`) і сортування за замовчуванням.
+- **Trakt.tv, Shikimori, профілі TorrServer, статистика та ярлики:** Вхід у Trakt.tv (імпорт Watchlist і автоскробблінг), рейтинги та відмітка серій на Shikimori, перемикач **профілів TorrServer** (`Дім / VPS`), кросплатформні JSON-бекапи Android ↔ Desktop, **статистика переглядів** і швидкі **ярлики запуску**.
+
+### Русский
+- **Прокачка плеера:** Добавлен **таймер сна** (`15/30/45/60 мин` или в конце серии), **ночной режим звука (DRC)** в `CleanGainAudioProcessor` (выравнивание тихой речи и громких сцен), **синхронизация субтитров (`-0.5s .. +0.5s`)**, настройка цвета и отступа субтитров, настраиваемый шаг пропуска заставки, **AniSkip** для аниме (OP/ED через Shikimori) и **медиа-уведомление в шторке и на экране блокировки**.
+- **Пульт ПК, Wi-Fi Sync и Smart TV DLNA:** Единое окно отправки потока с полноценным **пультом управления Prism Desktop**, **двусторонней синхронизацией закладок/таймкодов по Wi-Fi (Handoff)** и прямой трансляцией на **Smart TV по DLNA / UPnP**.
+- **Foreground Service, Smart Downloads и фильтры торрентов:** Активные закачки теперь работают через системный Android **Foreground Service** (прошивки вроде MIUI/HyperOS/OneUI не обрывают скачивание в фоне), добавлен режим **Smart Downloads** (автоскачивание следующей серии по Wi-Fi), фильтр **Без CAMRip**, фильтры языков, подсветка любимых озвучек (`★`) и сортировка по умолчанию.
+- **Trakt.tv, Shikimori, профили TorrServer, статистика и ярлыки:** Поддержка Trakt.tv (код входа, импорт Watchlist, автоскробблинг), рейтинги и отметка серий Shikimori, **профили TorrServer** (`Дом / VPS`), единый формат JSON-бэкапов Android ↔ Desktop, **статистика просмотров** и быстрые **App Shortcuts** на иконке приложения.
+
 ## [v1.5.1]
 ### English
 - **Send to PC Button Fixed in Player & Added to Movie Details:** Restored the missing **Send to PC** (`Computer`) icon in the player's top bar with horizontal scrolling so icons never clip on narrow screens, and added a dedicated **На ПК** button on movie/series detail pages.

@@ -147,6 +147,7 @@ fun DetailScreen(
 
     var detail by remember { mutableStateOf<MediaDetail?>(null) }
     var extRatings by remember { mutableStateOf<com.lampa.nativeapp.data.remote.ExternalRatings?>(null) }
+    var shikimoriScore by remember { mutableStateOf<String?>(null) }
     var reactions by remember { mutableStateOf<List<ReactionItem>>(emptyList()) }
     var comments by remember { mutableStateOf<List<CommentItem>>(emptyList()) }
     var episodes by remember { mutableStateOf<List<EpisodeInfo>>(emptyList()) }
@@ -179,6 +180,7 @@ fun DetailScreen(
     LaunchedEffect(mediaType, id) {
         loading = true
         extRatings = null
+        shikimoriScore = null
         reactions = emptyList()
         comments = emptyList()
         val loaded = try {
@@ -218,6 +220,17 @@ fun DetailScreen(
                         initialKpRating = loaded.item.kpRating
                     )
                 }.getOrNull()
+            }
+            val looksAnime = loaded.genres.any { it.id == 16 } || loaded.item.originalLanguage.equals("ja", ignoreCase = true)
+            if (looksAnime) {
+                launch {
+                    shikimoriScore = runCatching {
+                        container.trackerSync.lookupShikimoriAnime(
+                            loaded.item.title,
+                            loaded.item.originalTitle
+                        )?.score?.takeIf { it.isNotBlank() && it != "0.0" }
+                    }.getOrNull()
+                }
             }
         }
     }
@@ -475,6 +488,12 @@ fun DetailScreen(
                             SuggestionChip(
                                 onClick = {},
                                 label = { Text("КП $kpScore") }
+                            )
+                        }
+                        if (!shikimoriScore.isNullOrBlank()) {
+                            SuggestionChip(
+                                onClick = {},
+                                label = { Text("Shikimori $shikimoriScore") }
                             )
                         }
                         if (d.item.year.isNotBlank()) {

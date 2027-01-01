@@ -282,78 +282,60 @@ class LampaRepository(
         viewedTorrentDao.markViewed(ViewedTorrentEntity(hash))
     }
 
-    // --- Backup Export / Import ---
+    // --- Watch Stats ---
 
-    suspend fun exportBackupJson(): String {
-        val payload = LampaBackupPayload(
-            settings = settings.currentSettings(),
-            plugins = pluginDao.getAll().map { it.url },
-            bookmarks = bookmarkDao.getAll().map {
-                BackupBookmark(
-                    cardId = it.cardId,
-                    bookmarkType = it.bookmarkType,
-                    mediaType = it.mediaType,
-                    title = it.title,
-                    originalTitle = it.originalTitle,
-                    overview = it.overview,
-                    posterPath = it.posterPath,
-                    backdropPath = it.backdropPath,
-                    releaseDate = it.releaseDate,
-                    voteAverage = it.voteAverage,
-                    source = it.source,
-                    imdbId = it.imdbId
-                )
-            },
-            timelines = timelineDao.getAll().map {
-                BackupTimeline(
-                    timelineKey = it.timelineKey,
-                    cardId = it.cardId,
-                    mediaType = it.mediaType,
-                    season = it.season,
-                    episode = it.episode,
-                    positionMs = it.positionMs,
-                    durationMs = it.durationMs,
-                    percent = it.percent
-                )
-            }
+    fun observeWatchStats(): Flow<com.lampa.nativeapp.data.local.WatchStatsSummary> =
+        combine(bookmarkDao.observeAll(), timelineDao.observeAll()) { bookmarks, timelines ->
+            com.lampa.nativeapp.data.local.PrismBackupCodec.computeStats(bookmarks, timelines)
+        }
+
+    suspend fun getWatchStats(): com.lampa.nativeapp.data.local.WatchStatsSummary =
+        com.lampa.nativeapp.data.local.PrismBackupCodec.computeStats(
+            bookmarkDao.getAll(),
+            timelineDao.getAll()
         )
-        return json.encodeToString(payload)
+
+    suspend fun importExternalBookmarks(items: List<BookmarkEntity>) {
+        if (items.isNotEmpty()) bookmarkDao.upsertAll(items)
     }
 
-    suspend fun importBackupJson(raw: String): Result<Unit> = runCatching {
-        val payload = json.decodeFromString<LampaBackupPayload>(raw)
-        settings.updateSettings { payload.settings }
-        payload.plugins.forEach { url ->
-            pluginDao.upsert(PluginEntity(url = url, name = url.substringAfterLast('/'), enabled = true))
+    // --- Backup Export / Import (Android + Prism Desktop compatible) ---
+
+    suspend fun exportBackupJson(includeSettings: Boolean = true): String {
+        val searchQueries = historyDao.observeHistory().first().map { it.query }
+        return com.lampa.nativeapp.data.local.PrismBackupCodec.encodeUnifiedJson(
+            settings = if (includeSettings) settings.currentSettings() else null,
+            plugins = pluginDao.getAll(),
+            bookmarks = bookmarkDao.getAll(),
+            timelines = timelineDao.getAll(),
+            searchHistory = searchQueries,
+            json = json
+        )
+    }
+
+    suspend fun importBackupJson(raw: String, importSettings: Boolean = true): Result<Triple<Int, Int, Int>> = runCatching {
+        val parsed = com.lampa.nativeapp.data.local.PrismBackupCodec.parseFlexible(raw, json)
+        if (importSettings && parsed.settings != null) {
+            settings.updateSettings { parsed.settings }
         }
-        bookmarkDao.upsertAll(payload.bookmarks.map {
-            BookmarkEntity(
-                cardId = it.cardId,
-                bookmarkType = it.bookmarkType,
-                mediaType = it.mediaType,
-                title = it.title,
-                originalTitle = it.originalTitle,
-                overview = it.overview,
-                posterPath = it.posterPath,
-                backdropPath = it.backdropPath,
-                releaseDate = it.releaseDate,
-                voteAverage = it.voteAverage,
-                source = it.source,
-                imdbId = it.imdbId
-            )
-        })
-        timelineDao.upsertAll(payload.timelines.map {
-            TimelineEntity(
-                timelineKey = it.timelineKey,
-                cardId = it.cardId,
-                mediaType = it.mediaType,
-                season = it.season,
-                episode = it.episode,
-                positionMs = it.positionMs,
-                durationMs = it.durationMs,
-                percent = it.percent
-            )
-        })
+        parsed.plugins.forEach { p ->
+            pluginDao.upsert(PluginEntity(url = p.url, name = p.name, enabled = p.enabled))
+        }
+        if (parsed.bookmarks.isNotEmpty()) {
+            bookmarkDao.upsertAll(parsed.bookmarks)
+        }
+        val existingTimelines = timelineDao.getAll().associateBy { it.timelineKey }
+        val mergedTimelines = parsed.timelines.filter { incoming ->
+            val current = existingTimelines[incoming.timelineKey]
+            current == null || incoming.updatedAt >= current.updatedAt
+        }
+        if (mergedTimelines.isNotEmpty()) {
+            timelineDao.upsertAll(mergedTimelines)
+        }
+        parsed.searchHistory.asReversed().forEach { query ->
+            if (query.isNotBlank()) historyDao.upsert(SearchHistoryEntity(query = query))
+        }
+        Triple(parsed.bookmarks.size, mergedTimelines.size, parsed.plugins.size)
     }
 
     private fun BookmarkEntity.toMediaItem(): MediaItem = MediaItem(

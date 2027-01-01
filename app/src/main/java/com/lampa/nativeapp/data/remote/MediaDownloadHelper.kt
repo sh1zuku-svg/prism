@@ -62,8 +62,9 @@ object MediaDownloadHelper {
             setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "Prism/$fileName")
             addRequestHeader("User-Agent", TorrentParserClient.BROWSER_USER_AGENT)
-            if (settings.torrserverAuthEnabled && settings.torrserverLogin.isNotBlank()) {
-                val raw = "${settings.torrserverLogin}:${settings.torrserverPassword}"
+            val (authEnabled, authLogin, authPass) = settings.effectiveTorrServerAuth()
+            if (authEnabled && authLogin.isNotBlank()) {
+                val raw = "$authLogin:$authPass"
                 val enc = Base64.encodeToString(raw.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
                 addRequestHeader("Authorization", "Basic $enc")
             }

@@ -57,6 +57,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Audiotrack
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Check
@@ -148,17 +149,25 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
+import androidx.media3.ui.PlayerNotificationManager
 import androidx.media3.ui.PlayerView
 import com.lampa.nativeapp.AppContainer
 import com.lampa.nativeapp.PlaybackEpisodeItem
+import com.lampa.nativeapp.R
 import com.lampa.nativeapp.data.model.AppSettings
 import com.lampa.nativeapp.data.model.MediaType
 import com.lampa.nativeapp.data.model.ResumeMode
+import com.lampa.nativeapp.data.remote.AniSkipInterval
+import com.lampa.nativeapp.data.remote.DownloadRequest
 import com.lampa.nativeapp.data.remote.MediaDownloadHelper
 import com.lampa.nativeapp.data.remote.TorrServerClient
 import com.lampa.nativeapp.data.remote.TorrentTitleParser
 import com.lampa.nativeapp.player.CleanGainAudioProcessor
+import com.lampa.nativeapp.player.SubtitleSyncHelper
+import com.lampa.nativeapp.ui.components.CastHubDialog
 import com.lampa.nativeapp.ui.components.LoadingCenter
+import com.lampa.nativeapp.ui.components.PcRemoteControlDialog
+import com.lampa.nativeapp.ui.components.SleepTimerDialog
 import com.lampa.nativeapp.ui.i18n.LocalStrings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -292,17 +301,34 @@ fun PlayerScreen(
     var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
     var isHolding2x by remember { mutableStateOf(false) }
     var audioBoostDb by remember { mutableFloatStateOf(0f) }
+    var nightModeAudio by remember(settings.nightModeAudio) { mutableStateOf(settings.nightModeAudio) }
     val cleanGainProcessor = remember { CleanGainAudioProcessor() }
+    var rawExternalSubtitleUri by remember(currentItem.streamUrl) { mutableStateOf<Uri?>(null) }
     var externalSubtitleUri by remember(currentItem.streamUrl) { mutableStateOf<Uri?>(null) }
+    var subtitleOffsetMs by remember(currentItem.streamUrl) { mutableLongStateOf(0L) }
     var pendingSubSeekMs by remember(currentItem.streamUrl) { mutableLongStateOf(0L) }
     var playerError by remember { mutableStateOf<String?>(null) }
     var nextCountdownSec by remember { mutableStateOf<Int?>(null) }
+
+    // Sleep Timer
+    var sleepRemainingSec by remember { mutableStateOf<Int?>(null) }
+    var sleepAtEpisodeEnd by remember { mutableStateOf(false) }
+    var showSleepDialog by remember { mutableStateOf(false) }
+
+    // AniSkip, Scrobble & Smart Downloads
+    var aniSkipIntervals by remember(currentItem.streamUrl) { mutableStateOf<List<AniSkipInterval>>(emptyList()) }
+    var skippedAniKeys by remember(currentItem.streamUrl) { mutableStateOf<Set<String>>(emptySet()) }
+    var shikimoriMalId by remember(cardId) { mutableIntStateOf(0) }
+    var smartDownloadedThisEp by remember(currentItem.streamUrl) { mutableStateOf(false) }
+    var scrobbledCompleteThisEp by remember(currentItem.streamUrl) { mutableStateOf(false) }
 
     var showSpeedMenu by remember { mutableStateOf(false) }
     var showAudioDialog by remember { mutableStateOf(false) }
     var showSubtitleDialog by remember { mutableStateOf(false) }
     var showEpisodesDialog by remember { mutableStateOf(false) }
-    var showPcCastDialog by remember { mutableStateOf(false) }
+    var showCastHubDialog by remember { mutableStateOf(false) }
+    var showPcRemoteDialog by remember { mutableStateOf(false) }
+    var pcRemoteTarget by remember { mutableStateOf(Triple("", 8195, "")) }
     var showOnlineSubsDialog by remember { mutableStateOf(false) }
     var resumePromptPosMs by remember { mutableStateOf<Long?>(null) }
     var externalPlayerError by remember { mutableStateOf(false) }
@@ -315,15 +341,16 @@ fun PlayerScreen(
     var liveStats by remember { mutableStateOf<TorrServerClient.TorrServerLiveStats?>(null) }
     var audioUnsupportedMsg by remember { mutableStateOf<String?>(null) }
 
+    val (torrAuthEnabled, torrLogin, torrPassword) = settings.effectiveTorrServerAuth()
     val exoPlayer = remember(
-        settings.torrserverAuthEnabled,
-        settings.torrserverLogin,
-        settings.torrserverPassword,
+        torrAuthEnabled,
+        torrLogin,
+        torrPassword,
         settings.tmdbLanguage
     ) {
         val headers = buildMap {
-            if (settings.torrserverAuthEnabled && settings.torrserverLogin.isNotBlank()) {
-                val raw = "${settings.torrserverLogin}:${settings.torrserverPassword}"
+            if (torrAuthEnabled && torrLogin.isNotBlank()) {
+                val raw = "$torrLogin:$torrPassword"
                 val enc = Base64.encodeToString(raw.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
                 put("Authorization", "Basic $enc")
             }
@@ -382,16 +409,19 @@ fun PlayerScreen(
                 )
             }
             pendingSubSeekMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+            subtitleOffsetMs = 0L
+            rawExternalSubtitleUri = uri
             externalSubtitleUri = uri
         }
     }
 
-    LaunchedEffect(audioBoostDb) {
+    LaunchedEffect(audioBoostDb, nightModeAudio) {
         cleanGainProcessor.boostDb = audioBoostDb
+        cleanGainProcessor.nightModeEnabled = nightModeAudio
     }
 
-    LaunchedEffect(showAudioDialog, showSubtitleDialog, showEpisodesDialog, showSpeedMenu, isInPipMode) {
-        if (!showAudioDialog && !showSubtitleDialog && !showEpisodesDialog && !showSpeedMenu && !isInPipMode) {
+    LaunchedEffect(showAudioDialog, showSubtitleDialog, showEpisodesDialog, showSpeedMenu, showSleepDialog, showCastHubDialog, showPcRemoteDialog, isInPipMode) {
+        if (!showAudioDialog && !showSubtitleDialog && !showEpisodesDialog && !showSpeedMenu && !showSleepDialog && !showCastHubDialog && !showPcRemoteDialog && !isInPipMode) {
             activity?.window?.let { WindowCompat.getInsetsController(it, view) }
                 ?.hide(WindowInsetsCompat.Type.systemBars())
         }
@@ -423,6 +453,50 @@ fun PlayerScreen(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Fetch AniSkip intervals & Shikimori ID for series episodes
+    LaunchedEffect(cardId, mediaType, currentItem.episode, settings.aniSkipEnabled) {
+        if (mediaType == MediaType.TV && currentItem.episode > 0 && settings.aniSkipEnabled) {
+            val match = container.trackerSync.lookupShikimoriAnime(title)
+            if (match != null) {
+                shikimoriMalId = match.malId
+                aniSkipIntervals = container.trackerSync.fetchAniSkipIntervals(match.malId, currentItem.episode)
+            }
+        } else {
+            aniSkipIntervals = emptyList()
+        }
+    }
+
+    // Auto-skip AniSkip interval if configured
+    val activeAniSkip = remember(aniSkipIntervals, positionMs) {
+        aniSkipIntervals.firstOrNull { positionMs in it.startMs until (it.endMs - 1500L) }
+    }
+    LaunchedEffect(activeAniSkip?.skipType, settings.autoSkipIntro) {
+        val interval = activeAniSkip ?: return@LaunchedEffect
+        val key = "${interval.skipType}_${interval.startMs}"
+        if (settings.autoSkipIntro && key !in skippedAniKeys) {
+            skippedAniKeys = skippedAniKeys + key
+            exoPlayer.seekTo(interval.endMs)
+            hudFeedbackIsVolume = false
+            hudFeedbackIsBrightness = false
+            hudFeedbackText = "${strings.skippedLabel} ${interval.labelKey}"
+        }
+    }
+
+    // Sleep Timer 1s countdown
+    LaunchedEffect(sleepRemainingSec, isPlaying) {
+        val rem = sleepRemainingSec ?: return@LaunchedEffect
+        if (rem <= 0) {
+            exoPlayer.pause()
+            sleepRemainingSec = null
+            Toast.makeText(context, strings.sleepTimerTriggered, Toast.LENGTH_SHORT).show()
+        } else {
+            delay(1000L)
+            if (sleepRemainingSec != null) {
+                sleepRemainingSec = rem - 1
+            }
+        }
     }
 
     // Load active item when episode index or external subtitle changes
@@ -458,6 +532,18 @@ fun PlayerScreen(
             container.torrServer.markViewed(queueContext!!.torrHash, currentItem.fileIndex)
             container.torrServer.preload(queueContext.torrHash, currentItem.fileIndex)
         }
+        if (settings.traktAutoScrobble && settings.traktAccessToken.isNotBlank() && cardId > 0) {
+            container.trackerSync.scrobbleTrakt(
+                settings.traktClientId,
+                settings.traktAccessToken,
+                "start",
+                cardId,
+                mediaType,
+                currentItem.season,
+                currentItem.episode,
+                0f
+            )
+        }
     }
 
     fun switchToEpisode(newIndex: Int) {
@@ -474,10 +560,55 @@ fun PlayerScreen(
         activeQueueIdx = newIndex
     }
 
-    // MediaSession + Player listener + safe release
+    // MediaSession + Notification shade controls + Player listener + safe release
     DisposableEffect(exoPlayer) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
+            if (nm?.getNotificationChannel("prism_player") == null) {
+                nm?.createNotificationChannel(
+                    android.app.NotificationChannel(
+                        "prism_player",
+                        "Prism Плеер",
+                        android.app.NotificationManager.IMPORTANCE_LOW
+                    ).apply { setShowBadge(false) }
+                )
+            }
+        }
+
         val mediaSession = runCatching {
             MediaSession.Builder(context, exoPlayer).build()
+        }.getOrNull()
+
+        val playerNotifManager = runCatching {
+            PlayerNotificationManager.Builder(context, 42001, "prism_player")
+                .setSmallIconResourceId(R.drawable.ic_prism_logo)
+                .setMediaDescriptionAdapter(object : PlayerNotificationManager.MediaDescriptionAdapter {
+                    override fun getCurrentContentTitle(player: Player): CharSequence = latestCurrentItem.title
+                    override fun createCurrentContentIntent(player: Player): android.app.PendingIntent? {
+                        val intent = Intent(context, com.lampa.nativeapp.MainActivity::class.java).apply {
+                            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        }
+                        return android.app.PendingIntent.getActivity(
+                            context, 42001, intent,
+                            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+                        )
+                    }
+                    override fun getCurrentContentText(player: Player): CharSequence? =
+                        if (latestCurrentItem.episode > 0) "S%02dE%02d".format(latestCurrentItem.season, latestCurrentItem.episode)
+                        else "Prism"
+                    override fun getCurrentLargeIcon(
+                        player: Player,
+                        callback: PlayerNotificationManager.BitmapCallback
+                    ): android.graphics.Bitmap? = null
+                })
+                .build().apply {
+                    setUseFastForwardAction(true)
+                    setUseRewindAction(true)
+                    setUseNextAction(queueItems.size > 1)
+                    setUsePreviousAction(queueItems.size > 1)
+                    mediaSession?.platformToken?.let { setMediaSessionToken(it) }
+                    setPlayer(exoPlayer)
+                }
         }.getOrNull()
 
         val listener = object : Player.Listener {
@@ -502,25 +633,42 @@ fun PlayerScreen(
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
-                if (playbackState == Player.STATE_ENDED &&
-                    settings.autoPlayNextEpisode &&
-                    activeQueueIdx + 1 < queueItems.size
-                ) {
-                    nextCountdownSec = 5
+                if (playbackState == Player.STATE_ENDED) {
+                    if (sleepAtEpisodeEnd) {
+                        sleepAtEpisodeEnd = false
+                        exoPlayer.pause()
+                        Toast.makeText(context, strings.sleepTimerTriggered, Toast.LENGTH_SHORT).show()
+                    } else if (settings.autoPlayNextEpisode && activeQueueIdx + 1 < queueItems.size) {
+                        nextCountdownSec = 5
+                    }
                 }
             }
         }
         exoPlayer.addListener(listener)
         onDispose {
             exoPlayer.removeListener(listener)
+            runCatching { playerNotifManager?.setPlayer(null) }
             val finalPos = exoPlayer.currentPosition.coerceAtLeast(0L)
             val finalDur = exoPlayer.duration.coerceAtLeast(0L)
             val closingItem = latestCurrentItem
             if (cardId > 0 && finalDur > 0L) {
+                val pct = ((finalPos.toFloat() / finalDur.toFloat()) * 100f).coerceIn(0f, 100f)
                 CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                     container.repository.saveTimeline(
                         cardId, mediaType, closingItem.season, closingItem.episode, finalPos, finalDur
                     )
+                    if (settings.traktAutoScrobble && settings.traktAccessToken.isNotBlank()) {
+                        container.trackerSync.scrobbleTrakt(
+                            settings.traktClientId,
+                            settings.traktAccessToken,
+                            if (pct >= 80f) "stop" else "pause",
+                            cardId,
+                            mediaType,
+                            closingItem.season,
+                            closingItem.episode,
+                            pct
+                        )
+                    }
                 }
             }
             mediaSession?.release()
@@ -556,7 +704,7 @@ fun PlayerScreen(
         }
     }
 
-    // Position ticker + periodic timeline save + TorrServer live stats when buffering
+    // Position ticker + timeline save + Smart Downloads + Scrobble + TorrServer live stats
     LaunchedEffect(exoPlayer, activeQueueIdx) {
         var tick = 0
         val hash = queueContext?.torrHash.orEmpty()
@@ -569,6 +717,42 @@ fun PlayerScreen(
                 container.repository.saveTimeline(
                     cardId, mediaType, currentItem.season, currentItem.episode, positionMs, durationMs
                 )
+                val pct = ((positionMs * 100L) / durationMs).toInt()
+                if (!smartDownloadedThisEp && pct >= 35 && activeQueueIdx + 1 < queueItems.size) {
+                    smartDownloadedThisEp = true
+                    val nextEp = queueItems[activeQueueIdx + 1]
+                    CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                        container.downloadManager.enqueueSmartNextIfEligible(
+                            DownloadRequest(
+                                url = nextEp.streamUrl,
+                                title = nextEp.title,
+                                sourceType = if (hash.isNotBlank()) "TORRENT" else "ONLINE",
+                                cardId = cardId,
+                                mediaType = mediaType,
+                                season = nextEp.season,
+                                episode = nextEp.episode,
+                                torrHash = hash,
+                                torrFileId = nextEp.fileIndex
+                            )
+                        )
+                    }
+                }
+                if (!scrobbledCompleteThisEp && pct >= 88) {
+                    scrobbledCompleteThisEp = true
+                    CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                        if (settings.traktAutoScrobble && settings.traktAccessToken.isNotBlank()) {
+                            container.trackerSync.scrobbleTrakt(
+                                settings.traktClientId, settings.traktAccessToken, "stop",
+                                cardId, mediaType, currentItem.season, currentItem.episode, pct.toFloat()
+                            )
+                        }
+                        if (shikimoriMalId > 0 && settings.shikimoriAutoScrobble && settings.shikimoriAccessToken.isNotBlank() && currentItem.episode > 0) {
+                            container.trackerSync.scrobbleShikimoriEpisode(
+                                settings.shikimoriAccessToken, shikimoriMalId, currentItem.episode
+                            )
+                        }
+                    }
+                }
             }
             if (hash.isNotBlank() && (isBuffering || tick % 2 == 0)) {
                 liveStats = container.torrServer.getTorrentLiveStats(hash)
@@ -791,10 +975,11 @@ fun PlayerScreen(
                 pv.resizeMode = resizeMode
                 pv.subtitleView?.apply {
                     setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, settings.subtitlesSizeSp.toFloat())
+                    setBottomPaddingFraction((settings.subtitlesBottomPaddingDp.coerceIn(0, 120) / 360f).coerceIn(0.02f, 0.3f))
                     val bgColor = if (settings.subtitlesBackground) 0x99000000.toInt() else android.graphics.Color.TRANSPARENT
                     setStyle(
                         CaptionStyleCompat(
-                            android.graphics.Color.WHITE,
+                            settings.subtitlesColorHex.toInt(),
                             bgColor,
                             android.graphics.Color.TRANSPARENT,
                             CaptionStyleCompat.EDGE_TYPE_OUTLINE,
@@ -806,6 +991,43 @@ fun PlayerScreen(
             },
             modifier = Modifier.fillMaxSize()
         )
+
+        if (!isInPipMode && activeAniSkip != null && !showControls) {
+            val interval = activeAniSkip
+            Surface(
+                onClick = {
+                    val key = "${interval.skipType}_${interval.startMs}"
+                    skippedAniKeys = skippedAniKeys + key
+                    exoPlayer.seekTo(interval.endMs)
+                    hudFeedbackIsVolume = false
+                    hudFeedbackIsBrightness = false
+                    hudFeedbackText = "${strings.skippedLabel} ${interval.labelKey}"
+                },
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.94f),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 24.dp, bottom = 36.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        "${strings.skipLabel} ${interval.labelKey}",
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Icon(
+                        Icons.Rounded.SkipNext,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
 
         if (!isInPipMode && isHolding2x) {
             Surface(
@@ -1033,10 +1255,36 @@ fun PlayerScreen(
                         }) {
                             Icon(Icons.Rounded.AspectRatio, contentDescription = strings.aspectMode, tint = Color.White)
                         }
-                        IconButton(onClick = { showPcCastDialog = true }) {
-                            Icon(Icons.Rounded.Computer, contentDescription = "Отправить на ПК", tint = Color.White)
+                        IconButton(onClick = { showSleepDialog = true }) {
+                            Icon(
+                                Icons.Rounded.Bedtime,
+                                contentDescription = strings.sleepTimerTitle,
+                                tint = if (sleepRemainingSec != null || sleepAtEpisodeEnd) MaterialTheme.colorScheme.primary else Color.White
+                            )
                         }
-                        IconButton(onClick = { castStreamToTv() }) {
+                        if (sleepRemainingSec != null || sleepAtEpisodeEnd) {
+                            Surface(
+                                onClick = { showSleepDialog = true },
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                                modifier = Modifier.align(Alignment.CenterVertically)
+                            ) {
+                                val txt = if (sleepAtEpisodeEnd) "EP" else {
+                                    val s = sleepRemainingSec ?: 0
+                                    "%d:%02d".format(s / 60, s % 60)
+                                }
+                                Text(
+                                    txt,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        IconButton(onClick = { showCastHubDialog = true }) {
+                            Icon(Icons.Rounded.Computer, contentDescription = "На ПК / ТВ", tint = Color.White)
+                        }
+                        IconButton(onClick = { showCastHubDialog = true }) {
                             Icon(Icons.Rounded.Cast, contentDescription = strings.castToTv, tint = Color.White)
                         }
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
@@ -1197,23 +1445,46 @@ fun PlayerScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Surface(
-                            onClick = {
-                                val dur = exoPlayer.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
-                                exoPlayer.seekTo((exoPlayer.currentPosition + 85_000L).coerceAtMost(dur))
-                                hudFeedbackIsVolume = false
-                                hudFeedbackIsBrightness = false
-                                hudFeedbackText = strings.skipIntro85
-                            },
-                            shape = RoundedCornerShape(16.dp),
-                            color = Color.White.copy(alpha = 0.2f)
-                        ) {
-                            Text(
-                                strings.skipIntro85,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                            )
+                        val ani = activeAniSkip
+                        if (ani != null) {
+                            Surface(
+                                onClick = {
+                                    skippedAniKeys = skippedAniKeys + "${ani.skipType}_${ani.startMs}"
+                                    exoPlayer.seekTo(ani.endMs)
+                                    hudFeedbackIsVolume = false
+                                    hudFeedbackIsBrightness = false
+                                    hudFeedbackText = "${strings.skippedLabel} ${ani.labelKey}"
+                                },
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.primary
+                            ) {
+                                Text(
+                                    "${strings.skipLabel} ${ani.labelKey}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        } else {
+                            val skipSec = settings.introSkipSeconds.coerceIn(10, 180)
+                            Surface(
+                                onClick = {
+                                    val dur = exoPlayer.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+                                    exoPlayer.seekTo((exoPlayer.currentPosition + skipSec * 1000L).coerceAtMost(dur))
+                                    hudFeedbackIsVolume = false
+                                    hudFeedbackIsBrightness = false
+                                    hudFeedbackText = "+${skipSec}с"
+                                },
+                                shape = RoundedCornerShape(16.dp),
+                                color = Color.White.copy(alpha = 0.2f)
+                            ) {
+                                Text(
+                                    "+${skipSec}с",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
                         }
                         if (activeQueueIdx + 1 < queueItems.size) {
                             val nearEnd = durationMs > 30_000L && (durationMs - positionMs) <= 30_000L
@@ -1342,6 +1613,8 @@ fun PlayerScreen(
             trackType = C.TRACK_TYPE_AUDIO,
             audioBoostDb = audioBoostDb,
             onAudioBoostChange = { audioBoostDb = it },
+            nightModeAudio = nightModeAudio,
+            onNightModeChange = { nightModeAudio = it },
             onDismiss = { showAudioDialog = false }
         )
     }
@@ -1351,6 +1624,18 @@ fun PlayerScreen(
             title = strings.subtitles,
             exoPlayer = exoPlayer,
             trackType = C.TRACK_TYPE_TEXT,
+            hasExternalSubtitle = rawExternalSubtitleUri != null,
+            subtitleOffsetMs = subtitleOffsetMs,
+            onSubtitleOffsetChange = { newOffsetMs ->
+                val rawUri = rawExternalSubtitleUri ?: return@TrackPickerDialog
+                subtitleOffsetMs = newOffsetMs
+                pendingSubSeekMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                externalSubtitleUri = if (newOffsetMs == 0L) {
+                    rawUri
+                } else {
+                    SubtitleSyncHelper.createShiftedSubtitleFile(context, rawUri, newOffsetMs) ?: rawUri
+                }
+            },
             onSearchOnlineSubtitles = {
                 showSubtitleDialog = false
                 showOnlineSubsDialog = true
@@ -1376,6 +1661,8 @@ fun PlayerScreen(
                     val uri = com.lampa.nativeapp.data.remote.OnlineSubtitleClient.downloadToCache(context, sub)
                     if (uri != null) {
                         pendingSubSeekMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                        subtitleOffsetMs = 0L
+                        rawExternalSubtitleUri = uri
                         externalSubtitleUri = uri
                     } else {
                         Toast.makeText(context, "Не удалось загрузить субтитры", Toast.LENGTH_SHORT).show()
@@ -1386,8 +1673,25 @@ fun PlayerScreen(
         )
     }
 
-    if (showPcCastDialog) {
-        PcCastDialog(
+    if (showSleepDialog) {
+        SleepTimerDialog(
+            remainingSec = sleepRemainingSec,
+            atEpisodeEnd = sleepAtEpisodeEnd,
+            onSetMinutes = { min ->
+                sleepAtEpisodeEnd = false
+                sleepRemainingSec = min?.let { it * 60 }
+            },
+            onSetEndOfEpisode = {
+                sleepRemainingSec = null
+                sleepAtEpisodeEnd = true
+            },
+            onDismiss = { showSleepDialog = false }
+        )
+    }
+
+    if (showCastHubDialog) {
+        CastHubDialog(
+            container = container,
             streamUrl = currentItem.streamUrl,
             title = currentItem.title,
             cardId = cardId,
@@ -1395,12 +1699,24 @@ fun PlayerScreen(
             season = currentItem.season,
             episode = currentItem.episode,
             torrHash = queueContext?.torrHash.orEmpty(),
-            onSent = {
-                showPcCastDialog = false
-                exoPlayer.pause()
-                Toast.makeText(context, "Отправлено в Prism Desktop", Toast.LENGTH_SHORT).show()
+            onSentToExternal = { exoPlayer.pause() },
+            onOpenSystemCast = { castStreamToTv() },
+            onOpenPcRemote = { ip, port, name ->
+                showCastHubDialog = false
+                pcRemoteTarget = Triple(ip, port, name)
+                showPcRemoteDialog = true
             },
-            onDismiss = { showPcCastDialog = false }
+            onDismiss = { showCastHubDialog = false }
+        )
+    }
+
+    if (showPcRemoteDialog) {
+        PcRemoteControlDialog(
+            container = container,
+            initialIp = pcRemoteTarget.first,
+            initialPort = pcRemoteTarget.second,
+            initialName = pcRemoteTarget.third,
+            onDismiss = { showPcRemoteDialog = false }
         )
     }
 }
@@ -1414,6 +1730,11 @@ private fun TrackPickerDialog(
     trackType: Int,
     audioBoostDb: Float = 0f,
     onAudioBoostChange: ((Float) -> Unit)? = null,
+    nightModeAudio: Boolean = false,
+    onNightModeChange: ((Boolean) -> Unit)? = null,
+    hasExternalSubtitle: Boolean = false,
+    subtitleOffsetMs: Long = 0L,
+    onSubtitleOffsetChange: ((Long) -> Unit)? = null,
     onSearchOnlineSubtitles: (() -> Unit)? = null,
     onPickExternalSubtitle: (() -> Unit)? = null,
     onDismiss: () -> Unit
@@ -1442,6 +1763,13 @@ private fun TrackPickerDialog(
                             )
                         }
                     }
+                    if (onNightModeChange != null) {
+                        FilterChip(
+                            selected = nightModeAudio,
+                            onClick = { onNightModeChange(!nightModeAudio) },
+                            label = { Text(strings.nightModeDrc) }
+                        )
+                    }
                 }
                 if (trackType == C.TRACK_TYPE_TEXT && onSearchOnlineSubtitles != null) {
                     Button(
@@ -1459,6 +1787,26 @@ private fun TrackPickerDialog(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(strings.loadSubtitleFile)
+                    }
+                }
+                if (trackType == C.TRACK_TYPE_TEXT && hasExternalSubtitle && onSubtitleOffsetChange != null) {
+                    val secSign = if (subtitleOffsetMs > 0) "+" else ""
+                    Text(
+                        "${strings.subtitleSyncLabel}: $secSign${"%.1f".format(subtitleOffsetMs / 1000f)}s",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(-500L to "-0.5s", -100L to "-0.1s", 0L to "0s", 100L to "+0.1s", 500L to "+0.5s")
+                            .forEach { (delta, label) ->
+                                FilterChip(
+                                    selected = delta == 0L && subtitleOffsetMs == 0L,
+                                    onClick = {
+                                        val next = if (delta == 0L) 0L else subtitleOffsetMs + delta
+                                        onSubtitleOffsetChange(next)
+                                    },
+                                    label = { Text(label) }
+                                )
+                            }
                     }
                 }
                 if (groups.isEmpty()) {
@@ -1559,105 +1907,6 @@ private fun OnlineSubtitlePickerDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) { Text("Закрыть") }
-        }
-    )
-}
-
-@Composable
-private fun PcCastDialog(
-    streamUrl: String,
-    title: String,
-    cardId: Int,
-    mediaType: MediaType,
-    season: Int,
-    episode: Int,
-    torrHash: String,
-    onSent: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var scanning by remember { mutableStateOf(true) }
-    var targets by remember { mutableStateOf<List<com.lampa.nativeapp.data.remote.LanDesktopTarget>>(emptyList()) }
-    var manualIp by remember { mutableStateOf("") }
-    var sending by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        scanning = true
-        targets = com.lampa.nativeapp.data.remote.LanCastClient.discoverDesktops()
-        scanning = false
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Отправить на ПК") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (scanning) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp))
-                        Text("Поиск Prism Desktop в Wi-Fi...")
-                    }
-                } else if (targets.isEmpty()) {
-                    Text(
-                        "ПК не найден автоматически. Убедитесь, что Prism Desktop запущен в той же сети Wi-Fi, или введите IP вручную:",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                } else {
-                    targets.forEach { t ->
-                        Button(
-                            onClick = {
-                                if (sending) return@Button
-                                sending = true
-                                scope.launch {
-                                    val ok = com.lampa.nativeapp.data.remote.LanCastClient.sendToDesktop(
-                                        t.ip, t.port, streamUrl, title, cardId, mediaType, season, episode, torrHash
-                                    )
-                                    sending = false
-                                    if (ok) onSent() else Toast.makeText(context, "Не удалось подключиться к ПК", Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Rounded.Computer, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("${t.name} (${t.ip})")
-                        }
-                    }
-                }
-                OutlinedTextField(
-                    value = manualIp,
-                    onValueChange = { manualIp = it },
-                    label = { Text("IP-адрес ПК (например 192.168.1.15)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = manualIp.isNotBlank() && !sending,
-                onClick = {
-                    val raw = manualIp.trim()
-                    val parts = raw.split(":")
-                    val ip = parts[0]
-                    val port = parts.getOrNull(1)?.toIntOrNull() ?: 8195
-                    sending = true
-                    scope.launch {
-                        val ok = com.lampa.nativeapp.data.remote.LanCastClient.sendToDesktop(
-                            ip, port, streamUrl, title, cardId, mediaType, season, episode, torrHash
-                        )
-                        sending = false
-                        if (ok) onSent() else Toast.makeText(context, "Не удалось подключиться к $ip:$port", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            ) { Text("Отправить") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Отмена") }
         }
     )
 }

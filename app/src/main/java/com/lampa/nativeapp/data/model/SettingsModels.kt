@@ -62,6 +62,17 @@ data class MenuItemConfig(
 
 @Immutable
 @Serializable
+data class TorrServerProfile(
+    val id: String,
+    val name: String,
+    val url: String,
+    val authEnabled: Boolean = false,
+    val login: String = "",
+    val password: String = ""
+)
+
+@Immutable
+@Serializable
 data class AppSettings(
     // Theme & Material You
     val themeMode: ThemeMode = ThemeMode.DARK,
@@ -93,16 +104,22 @@ data class AppSettings(
     val externalPlayerPackage: String = "",
     val defaultQuality: String = "1080",
     val rewindSeconds: Int = 20,
+    val introSkipSeconds: Int = 85,
+    val autoSkipIntro: Boolean = false,
+    val aniSkipEnabled: Boolean = true,
     val resumeMode: ResumeMode = ResumeMode.ASK,
     val autoPlayNextEpisode: Boolean = true,
     val subtitlesSizeSp: Int = 18,
     val subtitlesBackground: Boolean = false,
+    val subtitlesColorHex: Long = 0xFFFFFFFFL,
+    val subtitlesBottomPaddingDp: Int = 24,
+    val nightModeAudio: Boolean = false,
     val openTrailersInYouTube: Boolean = false,
     val playerAutoLandscape: Boolean = true,
     val playerGesturesEnabled: Boolean = true,
     val playerAutoPip: Boolean = true,
 
-    // Torrent Parser
+    // Torrent Parser & Filters
     val parserType: ParserType = ParserType.JACKETT,
     val parserUseLink: LinkUseMode = LinkUseMode.ONE,
     val parserTimeoutSeconds: Int = 15,
@@ -117,8 +134,11 @@ data class AppSettings(
     val prowlarrUrlTwo: String = "",
     val prowlarrKeyTwo: String = "",
     val torrserverSearchType: String = "both", // rutor | torznab | both
+    val defaultTorrentSort: TorrentSort = TorrentSort.POPULAR,
+    val preferredTorrentVoices: List<String> = emptyList(),
+    val hideCamRipTorrents: Boolean = false,
 
-    // TorrServer
+    // TorrServer & Profiles
     val useExternalTorrServeApp: Boolean = false,
     val torrserverUrl: String = "",
     val torrserverUrlTwo: String = "",
@@ -130,12 +150,24 @@ data class AppSettings(
     val torrserverPreload: Boolean = true,
     val torrserverGstreamer: Boolean = false,
     val torrserverTrackTimecode: Boolean = true,
+    val torrserverProfiles: List<TorrServerProfile> = emptyList(),
+    val activeTorrServerProfileId: String = "",
 
-    // Account & Security
+    // Account, Trackers & Security
     val accountSyncEnabled: Boolean = true,
     val parentalPin: String = "",
     val lockSettingsWithPin: Boolean = false,
     val lockExtensionsWithPin: Boolean = false,
+    val traktClientId: String = "",
+    val traktClientSecret: String = "",
+    val traktAccessToken: String = "",
+    val traktRefreshToken: String = "",
+    val traktUsername: String = "",
+    val traktAutoScrobble: Boolean = true,
+    val shikimoriClientId: String = "",
+    val shikimoriAccessToken: String = "",
+    val shikimoriUsername: String = "",
+    val shikimoriAutoScrobble: Boolean = true,
 
     // Updates & Notifications
     val autoCheckUpdates: Boolean = true,
@@ -145,17 +177,35 @@ data class AppSettings(
     // Downloads
     val wifiOnlyDownloads: Boolean = false,
     val maxConcurrentDownloads: Int = 2,
+    val smartDownloadsEnabled: Boolean = false,
+
+    // LAN Cast & Remote
+    val lastLanDesktopIp: String = "",
+    val lastLanDesktopPort: Int = 8195,
+    val lastLanDesktopName: String = "",
 
     // Menu & Home Row Ordering
     val hiddenMenuIds: List<String> = emptyList(),
     val menuOrder: List<String> = defaultMenuOrder(),
     val homeRowOrder: List<String> = emptyList()
 ) {
+    val activeTorrServerProfile: TorrServerProfile?
+        get() = torrserverProfiles.firstOrNull { it.id == activeTorrServerProfileId && it.url.isNotBlank() }
+
     val activeTorrServerUrl: String
-        get() = when (torrserverUseLink) {
+        get() = (activeTorrServerProfile?.url ?: when (torrserverUseLink) {
             LinkUseMode.TWO -> torrserverUrlTwo.ifBlank { torrserverUrl }
             else -> torrserverUrl.ifBlank { torrserverUrlTwo }
-        }.trim().trimEnd('/')
+        }).trim().trimEnd('/')
+
+    fun effectiveTorrServerAuth(): Triple<Boolean, String, String> {
+        val prof = activeTorrServerProfile
+        return if (prof != null) {
+            Triple(prof.authEnabled, prof.login, prof.password)
+        } else {
+            Triple(torrserverAuthEnabled, torrserverLogin, torrserverPassword)
+        }
+    }
 
     companion object {
         fun defaultMenuOrder(): List<String> = listOf(

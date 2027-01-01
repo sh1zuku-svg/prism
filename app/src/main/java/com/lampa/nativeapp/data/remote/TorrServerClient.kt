@@ -39,8 +39,9 @@ class TorrServerClient(
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
         fun applyAuthHeader(builder: Request.Builder, settings: AppSettings) {
-            if (settings.torrserverAuthEnabled && settings.torrserverLogin.isNotBlank()) {
-                val raw = "${settings.torrserverLogin}:${settings.torrserverPassword}"
+            val (enabled, login, password) = settings.effectiveTorrServerAuth()
+            if (enabled && login.isNotBlank()) {
+                val raw = "$login:$password"
                 val encoded = Base64.encodeToString(raw.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
                 builder.header("Authorization", "Basic $encoded")
             }

@@ -77,9 +77,12 @@ import com.lampa.nativeapp.data.model.ParserType
 import com.lampa.nativeapp.data.model.ResumeMode
 import com.lampa.nativeapp.data.model.StartPage
 import com.lampa.nativeapp.data.model.ThemeMode
+import com.lampa.nativeapp.data.model.TorrServerProfile
+import com.lampa.nativeapp.data.model.TorrentSort
 import com.lampa.nativeapp.data.remote.TorrentTitleParser
 import com.lampa.nativeapp.data.remote.UpdateCheckResult
 import com.lampa.nativeapp.ui.components.AppUpdateDialog
+import com.lampa.nativeapp.ui.components.PcRemoteControlDialog
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -111,6 +114,8 @@ fun SettingsScreen(
     var parserStatusText by remember { mutableStateOf<String?>(null) }
     var showHomeOrderDialog by remember { mutableStateOf(false) }
     var showMenuOrderDialog by remember { mutableStateOf(false) }
+    var showAddTorrProfileDialog by remember { mutableStateOf(false) }
+    var showPcSyncDialog by remember { mutableStateOf(false) }
 
     val exportFileLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")
@@ -143,7 +148,10 @@ fun SettingsScreen(
                     importStatus = "Не удалось прочитать файл"
                 } else {
                     val res = container.repository.importBackupJson(raw)
-                    importStatus = if (res.isSuccess) "Данные восстановлены из файла" else "Неверный формат JSON"
+                    importStatus = res.fold(
+                        onSuccess = { (b, t, p) -> "Восстановлено: закладок $b, таймкодов $t, плагинов $p" },
+                        onFailure = { "Неверный формат JSON" }
+                    )
                 }
             }
         }
@@ -415,6 +423,52 @@ fun SettingsScreen(
                     SettingsSwitch("Картинка в картинке (PiP)", "Автоматически сворачивать видео в окно", settings.playerAutoPip) { v ->
                         update { it.copy(playerAutoPip = v) }
                     }
+                    SettingsSwitch(strings.nightModeDrc, "Выравнивание тихой речи и громких взрывов", settings.nightModeAudio) { v ->
+                        update { it.copy(nightModeAudio = v) }
+                    }
+                    Text("Пропуск заставки (сек)", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(60, 85, 90, 120).forEach { sec ->
+                            FilterChip(
+                                selected = settings.introSkipSeconds == sec,
+                                onClick = { update { it.copy(introSkipSeconds = sec) } },
+                                label = { Text("${sec}с") }
+                            )
+                        }
+                    }
+                    SettingsSwitch("AniSkip (Опенинги и эндинги)", "Определять тайминги OP/ED через AniSkip + Shikimori", settings.aniSkipEnabled) { v ->
+                        update { it.copy(aniSkipEnabled = v) }
+                    }
+                    SettingsSwitch("Автопропуск OP/ED", "Перематывать опенинг/эндинг автоматически", settings.autoSkipIntro) { v ->
+                        update { it.copy(autoSkipIntro = v) }
+                    }
+                    Text("Цвет субтитров", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            0xFFFFFFFFL to "Белый",
+                            0xFFFFEB3BL to "Жёлтый",
+                            0xFF80DEEAL to "Голубой"
+                        ).forEach { (hex, label) ->
+                            FilterChip(
+                                selected = settings.subtitlesColorHex == hex,
+                                onClick = { update { it.copy(subtitlesColorHex = hex) } },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                    Text("Отступ субтитров снизу", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(16, 24, 40, 64).forEach { dpVal ->
+                            FilterChip(
+                                selected = settings.subtitlesBottomPaddingDp == dpVal,
+                                onClick = { update { it.copy(subtitlesBottomPaddingDp = dpVal) } },
+                                label = { Text("${dpVal}dp") }
+                            )
+                        }
+                    }
+                    SettingsSwitch("Smart Downloads", "Автоскачивание следующей серии по Wi-Fi во время просмотра", settings.smartDownloadsEnabled) { v ->
+                        update { it.copy(smartDownloadsEnabled = v) }
+                    }
                 }
             }
 
@@ -432,6 +486,26 @@ fun SettingsScreen(
                     }
                     SettingsSwitch("Искать торренты в глобальном поиске", "", settings.parseInGlobalSearch) { v ->
                         update { it.copy(parseInGlobalSearch = v) }
+                    }
+                    SettingsSwitch("Скрывать CAMRip / TS по умолчанию", "Исключать экранки в списке торрентов", settings.hideCamRipTorrents) { v ->
+                        update { it.copy(hideCamRipTorrents = v) }
+                    }
+                    Text("Сортировка торрентов по умолчанию", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(TorrentSort.POPULAR, TorrentSort.SEEDERS, TorrentSort.SIZE, TorrentSort.DATE).forEach { ts ->
+                            FilterChip(
+                                selected = settings.defaultTorrentSort == ts,
+                                onClick = { update { it.copy(defaultTorrentSort = ts) } },
+                                label = { Text(ts.label) }
+                            )
+                        }
+                    }
+                    SettingsTextField(
+                        label = "Любимые озвучки через запятую (например Дубляж, HDRezka, AniLibria)",
+                        value = settings.preferredTorrentVoices.joinToString(", ")
+                    ) { raw ->
+                        val voices = raw.split(",").map { it.trim() }.filter { it.isNotBlank() }
+                        update { it.copy(preferredTorrentVoices = voices) }
                     }
                     if (settings.parserType == ParserType.JACKETT) {
                         val settingsFocusManager = LocalFocusManager.current
@@ -549,6 +623,54 @@ fun SettingsScreen(
             // 6. TorrServer
             item {
                 SettingsSection("TorrServer") {
+                    Text("Профили TorrServer (Дом / VPS)", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = settings.activeTorrServerProfileId.isBlank(),
+                            onClick = { update { it.copy(activeTorrServerProfileId = "") } },
+                            label = { Text("Основной") }
+                        )
+                        settings.torrserverProfiles.forEach { prof ->
+                            FilterChip(
+                                selected = settings.activeTorrServerProfileId == prof.id,
+                                onClick = { update { it.copy(activeTorrServerProfileId = prof.id) } },
+                                label = { Text(prof.name) }
+                            )
+                        }
+                        FilterChip(
+                            selected = false,
+                            onClick = { showAddTorrProfileDialog = true },
+                            label = { Text("+ Профиль") }
+                        )
+                    }
+                    settings.activeTorrServerProfile?.let { activeProf ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "${activeProf.name}: ${activeProf.url}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = {
+                                    update {
+                                        it.copy(
+                                            torrserverProfiles = it.torrserverProfiles.filterNot { p -> p.id == activeProf.id },
+                                            activeTorrServerProfileId = ""
+                                        )
+                                    }
+                                }
+                            ) { Text("Удалить") }
+                        }
+                    }
+
                     SettingsSwitch("Внешнее приложение TorrServe", "Передавать magnet напрямую в приложение", settings.useExternalTorrServeApp) { v ->
                         update { it.copy(useExternalTorrServeApp = v) }
                     }
@@ -630,9 +752,9 @@ fun SettingsScreen(
                 }
             }
 
-            // 7. Backup & Parental Control
+            // 7. Backup & Wi-Fi Sync
             item {
-                SettingsSection("Резервное копирование") {
+                SettingsSection("Резервное копирование и Wi-Fi Sync") {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(
                             onClick = {
@@ -664,6 +786,12 @@ fun SettingsScreen(
                         ) {
                             Text(strings.importFile)
                         }
+                    }
+                    OutlinedButton(
+                        onClick = { showPcSyncDialog = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(strings.wifiSyncTitle)
                     }
                     importStatus?.let {
                         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
@@ -929,7 +1057,10 @@ fun SettingsScreen(
                     importDraft = ""
                     scope.launch {
                         val res = container.repository.importBackupJson(draft)
-                        importStatus = if (res.isSuccess) "Данные импортированы" else "Ошибка формата JSON"
+                        importStatus = res.fold(
+                            onSuccess = { (b, t, p) -> "Восстановлено: закладок $b, таймкодов $t, плагинов $p" },
+                            onFailure = { "Ошибка формата JSON" }
+                        )
                     }
                 }) { Text("Импортировать") }
             },
@@ -939,6 +1070,87 @@ fun SettingsScreen(
                     importDraft = ""
                 }) { Text("Отмена") }
             }
+        )
+    }
+
+    if (showAddTorrProfileDialog) {
+        var profName by remember { mutableStateOf("") }
+        var profUrl by remember { mutableStateOf("http://") }
+        var profAuth by remember { mutableStateOf(false) }
+        var profLogin by remember { mutableStateOf("") }
+        var profPass by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showAddTorrProfileDialog = false },
+            title = { Text("Новый профиль TorrServer") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = profName,
+                        onValueChange = { profName = it },
+                        label = { Text("Название (например Дом или VPS)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = profUrl,
+                        onValueChange = { profUrl = it },
+                        label = { Text("URL сервера") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    SettingsSwitch("Basic Auth", "", profAuth) { profAuth = it }
+                    if (profAuth) {
+                        OutlinedTextField(
+                            value = profLogin,
+                            onValueChange = { profLogin = it },
+                            label = { Text("Логин") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = profPass,
+                            onValueChange = { profPass = it },
+                            label = { Text("Пароль") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = profName.isNotBlank() && profUrl.trim().startsWith("http"),
+                    onClick = {
+                        val id = "prof_${System.currentTimeMillis()}"
+                        val profile = TorrServerProfile(
+                            id = id,
+                            name = profName.trim(),
+                            url = profUrl.trim().trimEnd('/'),
+                            authEnabled = profAuth,
+                            login = profLogin.trim(),
+                            password = profPass
+                        )
+                        update {
+                            it.copy(
+                                torrserverProfiles = it.torrserverProfiles + profile,
+                                activeTorrServerProfileId = id
+                            )
+                        }
+                        showAddTorrProfileDialog = false
+                    }
+                ) { Text(strings.save) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddTorrProfileDialog = false }) { Text(strings.cancel) }
+            }
+        )
+    }
+
+    if (showPcSyncDialog) {
+        PcRemoteControlDialog(
+            container = container,
+            onDismiss = { showPcSyncDialog = false }
         )
     }
 

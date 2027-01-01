@@ -261,20 +261,33 @@ fun DownloadsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    FilterChip(
-                        selected = settings.wifiOnlyDownloads,
-                        onClick = {
-                            scope.launch {
-                                container.settingsRepository.updateSettings {
-                                    it.copy(wifiOnlyDownloads = !it.wifiOnlyDownloads)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(
+                            selected = settings.smartDownloadsEnabled,
+                            onClick = {
+                                scope.launch {
+                                    container.settingsRepository.updateSettings {
+                                        it.copy(smartDownloadsEnabled = !it.smartDownloadsEnabled)
+                                    }
                                 }
-                            }
-                        },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.Wifi, contentDescription = null, modifier = Modifier.size(16.dp))
-                        },
-                        label = { Text("Wi-Fi", maxLines = 1) }
-                    )
+                            },
+                            label = { Text("Smart", maxLines = 1) }
+                        )
+                        FilterChip(
+                            selected = settings.wifiOnlyDownloads,
+                            onClick = {
+                                scope.launch {
+                                    container.settingsRepository.updateSettings {
+                                        it.copy(wifiOnlyDownloads = !it.wifiOnlyDownloads)
+                                    }
+                                }
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Wifi, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            label = { Text("Wi-Fi", maxLines = 1) }
+                        )
+                    }
                 }
             }
 

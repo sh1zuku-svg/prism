@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.DynamicFeed
@@ -85,6 +86,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lampa.nativeapp.AppContainer
+import com.lampa.nativeapp.data.local.WatchStatsSummary
 import com.lampa.nativeapp.data.model.AppSettings
 import com.lampa.nativeapp.data.model.CubAccount
 import com.lampa.nativeapp.data.model.CubExtension
@@ -92,6 +94,7 @@ import com.lampa.nativeapp.data.model.CubProfile
 import com.lampa.nativeapp.data.model.DeviceCodeSession
 import com.lampa.nativeapp.ui.components.EmptyOrErrorState
 import com.lampa.nativeapp.ui.components.LoadingCenter
+import com.lampa.nativeapp.ui.components.PcRemoteControlDialog
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -117,8 +120,11 @@ fun MoreMenuScreen(
 ) {
     val strings = com.lampa.nativeapp.ui.i18n.LocalStrings.current
     val settings by container.settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
+    val watchStats by container.repository.observeWatchStats().collectAsState(initial = WatchStatsSummary())
+    var showPcRemoteDialog by remember { mutableStateOf(false) }
+
     val allEntries = listOf(
-        MenuEntry("account", strings.menuAccount, "Синхронизация закладок и таймкодов", Icons.Rounded.AccountCircle, onOpenAccount),
+        MenuEntry("account", strings.menuAccount, "CUB, Trakt.tv, Shikimori", Icons.Rounded.AccountCircle, onOpenAccount),
         MenuEntry("extensions", strings.menuExtensions, "Каталог плагинов CUB и свои JS-скрипты", Icons.Rounded.Extension, onOpenExtensions),
         MenuEntry("downloads", strings.menuDownloads, strings.downloadsSubtitle, Icons.Rounded.DownloadDone, onOpenDownloads),
         MenuEntry("settings", strings.menuSettings, "Material You, TMDB, Парсер, TorrServer, Плеер", Icons.Rounded.Settings, onOpenSettings),
@@ -150,6 +156,51 @@ fun MoreMenuScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            item("stats_card") {
+                val totalMin = (watchStats.totalWatchedMs / 60_000L).coerceAtLeast(0L)
+                val hours = totalMin / 60L
+                val mins = totalMin % 60L
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            strings.watchStatsTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Text(
+                            "${hours}ч ${mins}м • Фильмов: ${watchStats.completedMovies} • Серий: ${watchStats.completedEpisodes} • Закладок: ${watchStats.bookmarksCount}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                        )
+                    }
+                }
+            }
+
+            item("pc_remote_card") {
+                Card(
+                    onClick = { showPcRemoteDialog = true },
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                ) {
+                    ListItem(
+                        headlineContent = { Text(strings.pcRemoteTitle, fontWeight = FontWeight.SemiBold) },
+                        supportingContent = { Text(strings.pcRemoteSubtitle) },
+                        leadingContent = {
+                            Icon(Icons.Rounded.Computer, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                        }
+                    )
+                }
+            }
+
             items(entries, key = { it.id }) { item ->
                 Card(
                     onClick = item.onClick,
@@ -166,6 +217,13 @@ fun MoreMenuScreen(
                 }
             }
         }
+    }
+
+    if (showPcRemoteDialog) {
+        PcRemoteControlDialog(
+            container = container,
+            onDismiss = { showPcRemoteDialog = false }
+        )
     }
 }
 
@@ -502,6 +560,236 @@ fun AccountScreen(
                             ) {
                                 Text("Привязать по 6-значному коду")
                             }
+                        }
+                    }
+                }
+            }
+
+            item("trakt_sync_card") {
+                val appSettings by container.settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
+                var traktClientId by remember(appSettings.traktClientId) { mutableStateOf(appSettings.traktClientId) }
+                var traktClientSecret by remember(appSettings.traktClientSecret) { mutableStateOf(appSettings.traktClientSecret) }
+                var traktToken by remember(appSettings.traktAccessToken) { mutableStateOf(appSettings.traktAccessToken) }
+                var traktDeviceSession by remember { mutableStateOf<com.lampa.nativeapp.data.remote.TraktDeviceCodeSession?>(null) }
+                var traktStatus by remember { mutableStateOf<String?>(null) }
+                var traktBusy by remember { mutableStateOf(false) }
+
+                LaunchedEffect(traktDeviceSession) {
+                    val sess = traktDeviceSession ?: return@LaunchedEffect
+                    val deadline = System.currentTimeMillis() + sess.expiresInSec * 1000L
+                    while (System.currentTimeMillis() < deadline && traktDeviceSession != null) {
+                        delay(sess.intervalSec * 1000L)
+                        val tok = container.trackerSync.pollTraktDeviceToken(traktClientId, traktClientSecret, sess.deviceCode)
+                        if (tok != null) {
+                            traktDeviceSession = null
+                            container.settingsRepository.updateSettings {
+                                it.copy(
+                                    traktClientId = traktClientId.trim(),
+                                    traktClientSecret = traktClientSecret.trim(),
+                                    traktAccessToken = tok.accessToken,
+                                    traktRefreshToken = tok.refreshToken,
+                                    traktUsername = tok.username
+                                )
+                            }
+                            traktStatus = "Trakt подключён: ${tok.username.ifBlank { "OK" }}"
+                            return@LaunchedEffect
+                        }
+                    }
+                    traktDeviceSession = null
+                }
+
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("Trakt.tv", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        if (appSettings.traktAccessToken.isNotBlank()) {
+                            Text(
+                                "Подключён${appSettings.traktUsername.takeIf { it.isNotBlank() }?.let { ": @$it" } ?: ""}",
+                                color = MaterialTheme.colorScheme.primary,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Авто-скробблинг из плеера", style = MaterialTheme.typography.bodyMedium)
+                                Switch(
+                                    checked = appSettings.traktAutoScrobble,
+                                    onCheckedChange = { v ->
+                                        scope.launch { container.settingsRepository.updateSettings { it.copy(traktAutoScrobble = v) } }
+                                    }
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    enabled = !traktBusy,
+                                    onClick = {
+                                        traktBusy = true
+                                        scope.launch {
+                                            container.trackerSync.fetchTraktWatchlist(appSettings.traktClientId, appSettings.traktAccessToken)
+                                                .onSuccess { list ->
+                                                    container.repository.importExternalBookmarks(list)
+                                                    traktStatus = "Импортировано в закладки: ${list.size}"
+                                                }
+                                                .onFailure { traktStatus = it.localizedMessage }
+                                            traktBusy = false
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Импорт Watchlist")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        scope.launch {
+                                            container.settingsRepository.updateSettings {
+                                                it.copy(traktAccessToken = "", traktRefreshToken = "", traktUsername = "")
+                                            }
+                                            traktStatus = "Trakt отключён"
+                                        }
+                                    }
+                                ) { Text("Выйти") }
+                            }
+                        } else {
+                            OutlinedTextField(
+                                value = traktClientId,
+                                onValueChange = { traktClientId = it },
+                                label = { Text("Trakt Client ID") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = traktClientSecret,
+                                onValueChange = { traktClientSecret = it },
+                                label = { Text("Trakt Client Secret") },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = traktToken,
+                                onValueChange = { traktToken = it },
+                                label = { Text("Или вставьте Access Token") },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            traktDeviceSession?.let { sess ->
+                                Text(
+                                    "Код активации: ${sess.userCode}",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(sess.verificationUrl))) }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("Открыть trakt.tv/activate") }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    enabled = !traktBusy && traktClientId.isNotBlank() && traktClientSecret.isNotBlank(),
+                                    onClick = {
+                                        traktBusy = true
+                                        scope.launch {
+                                            container.trackerSync.requestTraktDeviceCode(traktClientId)
+                                                .onSuccess { traktDeviceSession = it }
+                                                .onFailure { traktStatus = it.localizedMessage }
+                                            traktBusy = false
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("Код входа") }
+                                OutlinedButton(
+                                    enabled = traktClientId.isNotBlank() && traktToken.isNotBlank(),
+                                    onClick = {
+                                        scope.launch {
+                                            val name = container.trackerSync.fetchTraktUsername(traktClientId, traktToken).orEmpty()
+                                            container.settingsRepository.updateSettings {
+                                                it.copy(
+                                                    traktClientId = traktClientId.trim(),
+                                                    traktClientSecret = traktClientSecret.trim(),
+                                                    traktAccessToken = traktToken.trim(),
+                                                    traktUsername = name
+                                                )
+                                            }
+                                            traktStatus = "Токен сохранён${if (name.isNotBlank()) " (@$name)" else ""}"
+                                        }
+                                    }
+                                ) { Text("Сохранить") }
+                            }
+                        }
+                        traktStatus?.let {
+                            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            }
+
+            item("shikimori_sync_card") {
+                val appSettings by container.settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
+                var shikiToken by remember(appSettings.shikimoriAccessToken) { mutableStateOf(appSettings.shikimoriAccessToken) }
+                var shikiUser by remember(appSettings.shikimoriUsername) { mutableStateOf(appSettings.shikimoriUsername) }
+
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("Shikimori (Аниме)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        OutlinedTextField(
+                            value = shikiUser,
+                            onValueChange = { shikiUser = it },
+                            label = { Text("Никнейм (опционально)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = shikiToken,
+                            onValueChange = { shikiToken = it },
+                            label = { Text("Bearer Access Token (для отметки серий)") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Авто-отметка аниме серий", style = MaterialTheme.typography.bodyMedium)
+                            Switch(
+                                checked = appSettings.shikimoriAutoScrobble,
+                                onCheckedChange = { v ->
+                                    scope.launch { container.settingsRepository.updateSettings { it.copy(shikimoriAutoScrobble = v) } }
+                                }
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    container.settingsRepository.updateSettings {
+                                        it.copy(
+                                            shikimoriUsername = shikiUser.trim(),
+                                            shikimoriAccessToken = shikiToken.trim()
+                                        )
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Сохранить Shikimori")
                         }
                     }
                 }

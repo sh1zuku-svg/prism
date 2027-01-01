@@ -196,6 +196,16 @@ class MainActivity : ComponentActivity() {
     companion object {
         fun extractDeepLinkRoute(intent: Intent?): String? {
             if (intent == null) return null
+            val shortcutRoute = intent.getStringExtra("extra_shortcut_route")
+            if (!shortcutRoute.isNullOrBlank()) {
+                return when (shortcutRoute) {
+                    LampaRoutes.SEARCH,
+                    LampaRoutes.DOWNLOADS,
+                    LampaRoutes.BOOKMARKS,
+                    LampaRoutes.HISTORY -> shortcutRoute
+                    else -> null
+                }
+            }
             val widgetType = intent.getStringExtra("extra_media_type")
             val widgetId = intent.getIntExtra("extra_card_id", 0)
             if (widgetId > 0) {
