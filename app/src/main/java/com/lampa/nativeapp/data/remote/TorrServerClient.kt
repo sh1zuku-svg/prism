@@ -174,6 +174,30 @@ class TorrServerClient(
         }
     }
 
+    data class TorrServerLiveStats(
+        val downloadSpeedBytesPerSec: Long = 0L,
+        val activePeers: Int = 0,
+        val totalPeers: Int = 0,
+        val connectedSeeders: Int = 0,
+        val preloadedBytes: Long = 0L,
+        val preloadSize: Long = 0L
+    )
+
+    suspend fun getTorrentLiveStats(hash: String): TorrServerLiveStats? {
+        if (hash.isBlank()) return null
+        val raw = postJson("/torrents", """{"action":"get","hash":"${hash.escapeJson()}"}""") ?: return null
+        val obj = runCatching { json.parseToJsonElement(raw).asObjectOrNull() }.getOrNull() ?: return null
+        return TorrServerLiveStats(
+            downloadSpeedBytesPerSec = obj["download_speed"].asDoubleOrNull()?.toLong()
+                ?: obj["download_speed"].asLongOrNull() ?: 0L,
+            activePeers = obj["active_peers"].asIntOrNull() ?: 0,
+            totalPeers = obj["total_peers"].asIntOrNull() ?: 0,
+            connectedSeeders = obj["connected_seeders"].asIntOrNull() ?: 0,
+            preloadedBytes = obj["preloaded_bytes"].asLongOrNull() ?: 0L,
+            preloadSize = obj["preload_size"].asLongOrNull() ?: 0L
+        )
+    }
+
     suspend fun buildStreamUrl(hash: String, file: TorrServerFileStat): String {
         val settings = settingsRepository.currentSettings()
         val base = normalizeBaseUrl(settings.activeTorrServerUrl)

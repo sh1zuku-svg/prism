@@ -1,26 +1,38 @@
 package com.lampa.nativeapp
 
+import android.app.PictureInPictureParams
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -32,6 +44,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
@@ -75,10 +89,14 @@ import com.lampa.nativeapp.ui.screens.TorrentsScreen
 import com.lampa.nativeapp.ui.theme.LampaTheme
 
 class MainActivity : ComponentActivity() {
+    private var latestAutoPip = true
+    private val deepLinkRouteState = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val container = (application as LampaApplication).container
+        deepLinkRouteState.value = extractDeepLinkRoute(intent)
 
         setContent {
             val initialSettings by produceState<AppSettings?>(initialValue = null) {
@@ -88,6 +106,9 @@ class MainActivity : ComponentActivity() {
                 initial = initialSettings ?: AppSettings()
             )
             val effectiveSettings = initialSettings?.let { liveSettings }
+            if (effectiveSettings != null) {
+                latestAutoPip = effectiveSettings.playerAutoPip
+            }
 
             if (effectiveSettings == null) {
                 LampaTheme(
@@ -106,9 +127,71 @@ class MainActivity : ComponentActivity() {
                     LampaRootApp(
                         container = container,
                         settings = effectiveSettings,
-                        initialStartPage = initialSettings!!.startPage
+                        initialStartPage = initialSettings!!.startPage,
+                        deepLinkRoute = deepLinkRouteState.value,
+                        onDeepLinkConsumed = { deepLinkRouteState.value = null }
                     )
                 }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractDeepLinkRoute(intent)?.let { deepLinkRouteState.value = it }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        val container = (application as LampaApplication).container
+        if (latestAutoPip &&
+            container.isInPlayerScreen &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+        ) {
+            val params = PictureInPictureParams.Builder()
+                .setAspectRatio(Rational(16, 9))
+                .build()
+            runCatching { enterPictureInPictureMode(params) }
+        }
+    }
+
+    companion object {
+        fun extractDeepLinkRoute(intent: Intent?): String? {
+            if (intent == null) return null
+            val widgetType = intent.getStringExtra("extra_media_type")
+            val widgetId = intent.getIntExtra("extra_card_id", 0)
+            if (widgetId > 0) {
+                val mt = if (widgetType == "tv") MediaType.TV else MediaType.MOVIE
+                return LampaRoutes.detail(mt, widgetId)
+            }
+            val uri = intent.data ?: return null
+            val host = uri.host.orEmpty().lowercase()
+            val segments = uri.pathSegments.orEmpty()
+            return when {
+                host == "themoviedb.org" || host == "www.themoviedb.org" -> {
+                    val kind = segments.getOrNull(0)
+                    val idRaw = segments.getOrNull(1)?.substringBefore('-')?.toIntOrNull()
+                    if (idRaw != null && (kind == "movie" || kind == "tv")) {
+                        LampaRoutes.detail(if (kind == "tv") MediaType.TV else MediaType.MOVIE, idRaw)
+                    } else null
+                }
+                host == "lampa.mx" -> {
+                    val cardId = uri.getQueryParameter("card")?.toIntOrNull()
+                        ?: Regex("""card=(\d+)""").find(uri.fragment.orEmpty())?.groupValues?.get(1)?.toIntOrNull()
+                    val isTv = uri.getQueryParameter("media") == "tv" ||
+                        uri.fragment.orEmpty().contains("tv", ignoreCase = true)
+                    if (cardId != null) {
+                        LampaRoutes.detail(if (isTv) MediaType.TV else MediaType.MOVIE, cardId)
+                    } else null
+                }
+                uri.scheme == "lampa" && host == "detail" -> {
+                    val mt = if (segments.getOrNull(0) == "tv") MediaType.TV else MediaType.MOVIE
+                    val id = segments.getOrNull(1)?.toIntOrNull()
+                    id?.let { LampaRoutes.detail(mt, it) }
+                }
+                else -> null
             }
         }
     }
@@ -118,7 +201,9 @@ class MainActivity : ComponentActivity() {
 private fun LampaRootApp(
     container: AppContainer,
     settings: AppSettings,
-    initialStartPage: StartPage
+    initialStartPage: StartPage,
+    deepLinkRoute: String?,
+    onDeepLinkConsumed: () -> Unit
 ) {
     val context = LocalContext.current
     val navController = rememberNavController()
@@ -126,6 +211,30 @@ private fun LampaRootApp(
     val currentRoute = backStack?.destination?.route ?: LampaRoutes.HOME
     val scope = rememberCoroutineScope()
     var startupUpdatePrompt by remember { mutableStateOf<UpdateCheckResult?>(null) }
+    var pendingProtectedRoute by remember { mutableStateOf<String?>(null) }
+    var pinEntry by remember { mutableStateOf("") }
+    var pinError by remember { mutableStateOf(false) }
+
+    fun navigateProtected(route: String) {
+        val pin = settings.parentalPin
+        val locked = pin.isNotBlank() && (
+            (route == LampaRoutes.SETTINGS && settings.lockSettingsWithPin) ||
+                (route == LampaRoutes.EXTENSIONS && settings.lockExtensionsWithPin)
+            )
+        if (locked) {
+            pinEntry = ""
+            pinError = false
+            pendingProtectedRoute = route
+        } else {
+            navController.navigate(route)
+        }
+    }
+
+    LaunchedEffect(deepLinkRoute) {
+        val route = deepLinkRoute ?: return@LaunchedEffect
+        navController.navigate(route)
+        onDeepLinkConsumed()
+    }
 
     // Auto-check GitHub Releases once on launch when enabled
     LaunchedEffect(Unit) {
@@ -189,6 +298,7 @@ private fun LampaRootApp(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             if (showBottomBar) {
                 NavigationBar {
@@ -212,14 +322,15 @@ private fun LampaRootApp(
             }
         }
     ) { padding ->
+        val bottomPad = padding.calculateBottomPadding()
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .then(
                     if (showBottomBar) {
                         Modifier
-                            .padding(bottom = padding.calculateBottomPadding())
-                            .consumeWindowInsets(padding)
+                            .padding(bottom = bottomPad)
+                            .consumeWindowInsets(WindowInsets(bottom = bottomPad))
                     } else {
                         Modifier
                     }
@@ -273,6 +384,7 @@ private fun LampaRootApp(
 
                 composable(LampaRoutes.MORE) {
                     MoreMenuScreen(
+                        container = container,
                         onOpenFeed = { navController.navigate(LampaRoutes.FEED) },
                         onOpenReleases = { navController.navigate(LampaRoutes.RELEASES) },
                         onOpenCollections = { navController.navigate(LampaRoutes.COLLECTIONS) },
@@ -285,8 +397,8 @@ private fun LampaRootApp(
                         onOpenAchievements = { navController.navigate(LampaRoutes.ACHIEVEMENTS) },
                         onOpenMyTorrents = { navController.navigate(LampaRoutes.MY_TORRENTS) },
                         onOpenAccount = { navController.navigate(LampaRoutes.ACCOUNT) },
-                        onOpenExtensions = { navController.navigate(LampaRoutes.EXTENSIONS) },
-                        onOpenSettings = { navController.navigate(LampaRoutes.SETTINGS) }
+                        onOpenExtensions = { navigateProtected(LampaRoutes.EXTENSIONS) },
+                        onOpenSettings = { navigateProtected(LampaRoutes.SETTINGS) }
                     )
                 }
 
@@ -528,7 +640,7 @@ private fun LampaRootApp(
                     MyTorrentsScreen(
                         container = container,
                         onBack = { navController.popBackStack() },
-                        onOpenSettings = { navController.navigate(LampaRoutes.SETTINGS) },
+                        onOpenSettings = { navigateProtected(LampaRoutes.SETTINGS) },
                         onPlayStream = { url, title, cId, mt, s, e ->
                             LampaRoutes.player(url, title, cId, mt, s, e)?.let { route ->
                                 navController.navigate(route)
@@ -550,6 +662,44 @@ private fun LampaRootApp(
                 }
             }
         }
+    }
+
+    pendingProtectedRoute?.let { targetRoute ->
+        AlertDialog(
+            onDismissRequest = { pendingProtectedRoute = null },
+            title = { Text("Введите PIN-код") },
+            text = {
+                OutlinedTextField(
+                    value = pinEntry,
+                    onValueChange = {
+                        pinEntry = it.filter { ch -> ch.isDigit() }.take(6)
+                        pinError = false
+                    },
+                    label = { Text("PIN-код") },
+                    singleLine = true,
+                    isError = pinError,
+                    supportingText = if (pinError) {
+                        { Text("Неверный PIN-код", color = MaterialTheme.colorScheme.error) }
+                    } else null,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    if (pinEntry == settings.parentalPin) {
+                        pendingProtectedRoute = null
+                        navController.navigate(targetRoute)
+                    } else {
+                        pinError = true
+                    }
+                }) { Text("Открыть") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingProtectedRoute = null }) { Text("Отмена") }
+            }
+        )
     }
 
     startupUpdatePrompt?.let { result ->

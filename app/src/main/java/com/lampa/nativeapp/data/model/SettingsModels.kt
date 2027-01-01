@@ -95,6 +95,9 @@ data class AppSettings(
     val subtitlesSizeSp: Int = 18,
     val subtitlesBackground: Boolean = false,
     val openTrailersInYouTube: Boolean = false,
+    val playerAutoLandscape: Boolean = true,
+    val playerGesturesEnabled: Boolean = true,
+    val playerAutoPip: Boolean = true,
 
     // Torrent Parser
     val parserType: ParserType = ParserType.JACKETT,

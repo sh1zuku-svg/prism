@@ -44,15 +44,39 @@
 
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:exported="true"
+            android:supportsPictureInPicture="true"
             android:theme="@style/Theme.LampaNative"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="lampa.mx" />
+                <data android:scheme="http" android:host="lampa.mx" />
+                <data android:scheme="https" android:host="www.themoviedb.org" android:pathPrefix="/movie/" />
+                <data android:scheme="https" android:host="www.themoviedb.org" android:pathPrefix="/tv/" />
+                <data android:scheme="https" android:host="themoviedb.org" android:pathPrefix="/movie/" />
+                <data android:scheme="https" android:host="themoviedb.org" android:pathPrefix="/tv/" />
+            </intent-filter>
         </activity>
+
+        <receiver
+            android:name=".widget.LampaContinueWidgetProvider"
+            android:exported="false"
+            android:label="Lampa: Продолжить просмотр">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/lampa_widget_info" />
+        </receiver>
     </application>
 
 </manifest>

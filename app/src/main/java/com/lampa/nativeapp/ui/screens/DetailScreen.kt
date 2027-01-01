@@ -864,6 +864,9 @@ fun DetailScreen(
         }
     }
 
+    var activeTrailerKey by remember { mutableStateOf<String?>(null) }
+    var activeTrailerTitle by remember { mutableStateOf("") }
+
     if (showTrailersSheet) {
         ModalBottomSheet(onDismissRequest = { showTrailersSheet = false }) {
             Column(
@@ -883,13 +886,54 @@ fun DetailScreen(
                         leadingContent = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
                         modifier = Modifier.clickable {
                             showTrailersSheet = false
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(t.youtubeUrl))
-                            runCatching { context.startActivity(intent) }
+                            if (settings.openTrailersInYouTube) {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(t.youtubeUrl))
+                                runCatching { context.startActivity(intent) }
+                            } else {
+                                activeTrailerTitle = t.name
+                                activeTrailerKey = t.key
+                            }
                         }
                     )
                 }
             }
         }
+    }
+
+    activeTrailerKey?.let { ytKey ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { activeTrailerKey = null },
+            title = { Text(activeTrailerTitle.ifBlank { "Трейлер" }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            text = {
+                androidx.compose.ui.viewinterop.AndroidView(
+                    factory = { ctx ->
+                        android.webkit.WebView(ctx).apply {
+                            getSettings().apply {
+                                javaScriptEnabled = true
+                                domStorageEnabled = true
+                                mediaPlaybackRequiresUserGesture = false
+                            }
+                            webChromeClient = android.webkit.WebChromeClient()
+                            loadUrl("https://www.youtube-nocookie.com/embed/$ytKey?autoplay=1&rel=0")
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .clip(RoundedCornerShape(12.dp))
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { activeTrailerKey = null }) { Text("Закрыть") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    val ytUrl = "https://www.youtube.com/watch?v=$ytKey"
+                    activeTrailerKey = null
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ytUrl))) }
+                }) { Text("В YouTube") }
+            }
+        )
     }
 }
 

@@ -2,6 +2,7 @@ package com.lampa.nativeapp.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +26,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -32,6 +34,7 @@ import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -630,19 +633,45 @@ fun MyTorrentsScreen(
                             .fillMaxWidth()
                             .heightIn(max = 460.dp)
                     ) {
-                        items(torr.files, key = { it.id }) { file ->
+                        itemsIndexed(torr.files, key = { _, f -> f.id }) { idx, file ->
                             ListItem(
                                 headlineContent = { Text(file.displayTitle, maxLines = 2) },
                                 supportingContent = { Text(TorrentTitleParser.formatBytes(file.lengthBytes)) },
                                 leadingContent = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
                                 trailingContent = {
-                                    if (file.viewed) Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (file.viewed) Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                        IconButton(onClick = {
+                                            val hash = torr.hash
+                                            scope.launch {
+                                                val dlUrl = container.torrServer.buildStreamUrl(hash, file)
+                                                com.lampa.nativeapp.data.remote.MediaDownloadHelper.enqueueDownload(
+                                                    context, dlUrl, file.displayTitle, settings
+                                                ).onSuccess {
+                                                    Toast.makeText(context, "Загрузка начата: ${file.displayTitle}", Toast.LENGTH_SHORT).show()
+                                                }.onFailure { err ->
+                                                    Toast.makeText(context, err.localizedMessage ?: "Ошибка загрузки", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        }) {
+                                            Icon(Icons.Rounded.Download, contentDescription = "Скачать")
+                                        }
+                                    }
                                 },
                                 modifier = Modifier.clickable {
                                     val hash = torr.hash
                                     activeFilesTorrent = null
                                     scope.launch {
-                                        val url = container.torrServer.buildStreamUrl(hash, file)
+                                        val queueItems = torr.files.map { f ->
+                                            com.lampa.nativeapp.PlaybackEpisodeItem(
+                                                title = f.displayTitle,
+                                                streamUrl = container.torrServer.buildStreamUrl(hash, f),
+                                                season = f.season ?: 0,
+                                                episode = f.episode ?: 0,
+                                                fileIndex = f.id
+                                            )
+                                        }
+                                        val url = queueItems[idx].streamUrl
                                         if (settings.useExternalPlayer) {
                                             val intent = Intent(Intent.ACTION_VIEW).apply {
                                                 setDataAndType(Uri.parse(url), "video/*")
@@ -653,6 +682,11 @@ fun MyTorrentsScreen(
                                             }
                                             runCatching { context.startActivity(intent) }
                                         } else {
+                                            container.activePlaybackQueue = com.lampa.nativeapp.PlaybackQueueContext(
+                                                torrHash = hash,
+                                                items = queueItems,
+                                                currentIndex = idx
+                                            )
                                             onPlayStream(url, file.displayTitle, 0, MediaType.MOVIE, file.season ?: 0, file.episode ?: 0)
                                         }
                                     }

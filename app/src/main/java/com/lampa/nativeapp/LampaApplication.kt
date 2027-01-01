@@ -15,6 +15,20 @@ import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
+data class PlaybackEpisodeItem(
+    val title: String,
+    val streamUrl: String,
+    val season: Int,
+    val episode: Int,
+    val fileIndex: Int = -1
+)
+
+data class PlaybackQueueContext(
+    val torrHash: String = "",
+    val items: List<PlaybackEpisodeItem> = emptyList(),
+    val currentIndex: Int = 0
+)
+
 class AppContainer(application: Application) {
     val json = Json {
         ignoreUnknownKeys = true
@@ -34,11 +48,19 @@ class AppContainer(application: Application) {
     val mirrors = LampaMirrors(okHttpClient, settingsRepository)
     val tmdbApi = TmdbApi(okHttpClient, json, settingsRepository)
     val cubApi = CubApi(okHttpClient, json, settingsRepository, mirrors, tmdbApi)
-    val repository = LampaRepository(database, settingsRepository, tmdbApi, cubApi, json)
+    val repository = LampaRepository(database, settingsRepository, tmdbApi, cubApi, json) {
+        com.lampa.nativeapp.widget.LampaContinueWidgetProvider.requestUpdate(application)
+    }
     val torrentParser = TorrentParserClient(okHttpClient, json, settingsRepository, database.viewedTorrentDao())
     val torrServer = TorrServerClient(okHttpClient, json, settingsRepository)
     val pluginBridge = PluginBridge(application, okHttpClient, json)
     val appUpdater = AppUpdater(application, okHttpClient, json)
+
+    @Volatile
+    var activePlaybackQueue: PlaybackQueueContext? = null
+
+    @Volatile
+    var isInPlayerScreen: Boolean = false
 }
 
 class LampaApplication : Application() {

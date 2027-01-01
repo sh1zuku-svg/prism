@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -105,6 +106,10 @@ fun SettingsScreen(
     var checkingUpdates by remember { mutableStateOf(false) }
     var updateStatusText by remember { mutableStateOf<String?>(null) }
     var updateDialogResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
+    var checkingParser by remember { mutableStateOf(false) }
+    var parserStatusText by remember { mutableStateOf<String?>(null) }
+    var showHomeOrderDialog by remember { mutableStateOf(false) }
+    var showMenuOrderDialog by remember { mutableStateOf(false) }
 
     fun update(block: (AppSettings) -> AppSettings) {
         scope.launch { container.settingsRepository.updateSettings(block) }
@@ -348,6 +353,15 @@ fun SettingsScreen(
                     SettingsSwitch("Авто-переход на следующую серию", "", settings.autoPlayNextEpisode) { v ->
                         update { it.copy(autoPlayNextEpisode = v) }
                     }
+                    SettingsSwitch("Жесты в плеере", "Яркость слева, громкость справа, двойной тап", settings.playerGesturesEnabled) { v ->
+                        update { it.copy(playerGesturesEnabled = v) }
+                    }
+                    SettingsSwitch("Авто-альбомный режим", "Поворачивать экран горизонтально в плеере", settings.playerAutoLandscape) { v ->
+                        update { it.copy(playerAutoLandscape = v) }
+                    }
+                    SettingsSwitch("Картинка в картинке (PiP)", "Автоматически сворачивать видео в окно", settings.playerAutoPip) { v ->
+                        update { it.copy(playerAutoPip = v) }
+                    }
                 }
             }
 
@@ -367,13 +381,43 @@ fun SettingsScreen(
                         update { it.copy(parseInGlobalSearch = v) }
                     }
                     if (settings.parserType == ParserType.JACKETT) {
+                        val settingsFocusManager = LocalFocusManager.current
+                        Text("Готовые заготовки Jackett (1 нажатие)", style = MaterialTheme.typography.labelLarge)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            com.lampa.nativeapp.data.remote.TorrentParserClient.JACKETT_PRESETS.forEach { preset ->
+                                val selected = settings.jackettUrl.equals(preset.primaryUrl, ignoreCase = true) &&
+                                    settings.jackettUrlTwo.equals(preset.secondaryUrl, ignoreCase = true) &&
+                                    settings.parserUseLink == preset.linkMode
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        settingsFocusManager.clearFocus()
+                                        parserStatusText = "Выбрано: ${preset.title}"
+                                        update {
+                                            it.copy(
+                                                parserType = ParserType.JACKETT,
+                                                jackettUrl = preset.primaryUrl,
+                                                jackettKey = preset.primaryKey,
+                                                jackettUrlTwo = preset.secondaryUrl,
+                                                jackettKeyTwo = preset.secondaryKey,
+                                                parserUseLink = preset.linkMode
+                                            )
+                                        }
+                                    },
+                                    label = { Text(preset.title) }
+                                )
+                            }
+                        }
                         SettingsTextField(
-                            label = "Jackett URL (основная)",
+                            label = "Jackett URL (основная, например https://jac-red.ru)",
                             value = settings.jackettUrl,
                             keyboardType = KeyboardType.Uri
                         ) { v -> update { it.copy(jackettUrl = v.trim()) } }
                         SettingsTextField(
-                            label = "Jackett API Key",
+                            label = "Jackett API Key (оставьте пустым для jac.red / jac-red.ru)",
                             value = settings.jackettKey
                         ) { v -> update { it.copy(jackettKey = v.trim()) } }
                         SettingsTextField(
@@ -385,6 +429,13 @@ fun SettingsScreen(
                             label = "Jackett API Key 2",
                             value = settings.jackettKeyTwo
                         ) { v -> update { it.copy(jackettKeyTwo = v.trim()) } }
+                        SettingsSwitch(
+                            "Только рабочие индексаторы",
+                            "Использовать status:healthy вместо all (авто-откат если пусто)",
+                            settings.jackettHealthyOnly
+                        ) { v ->
+                            update { it.copy(jackettHealthyOnly = v) }
+                        }
                     } else if (settings.parserType == ParserType.PROWLARR) {
                         SettingsTextField(
                             label = "Prowlarr URL (основная)",
@@ -414,6 +465,30 @@ fun SettingsScreen(
                                 label = { Text(lm.label) }
                             )
                         }
+                    }
+                    OutlinedButton(
+                        enabled = !checkingParser,
+                        onClick = {
+                            scope.launch {
+                                checkingParser = true
+                                parserStatusText = null
+                                when (val res = container.torrentParser.search("Матрица")) {
+                                    is com.lampa.nativeapp.data.remote.TorrentParserClient.SearchOutcome.Success -> {
+                                        parserStatusText = "Работает! Найдено раздач: ${res.results.size}"
+                                    }
+                                    is com.lampa.nativeapp.data.remote.TorrentParserClient.SearchOutcome.Error -> {
+                                        parserStatusText = res.message
+                                    }
+                                }
+                                checkingParser = false
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (checkingParser) "Проверяем парсер..." else "Проверить парсер")
+                    }
+                    parserStatusText?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
@@ -596,6 +671,55 @@ fun SettingsScreen(
                     }
                 }
             }
+
+            // 9. Security & Personalization
+            item {
+                SettingsSection("Безопасность и персонализация") {
+                    SettingsTextField(
+                        label = "Родительский PIN-код (4 цифры, пусто — выкл.)",
+                        value = settings.parentalPin,
+                        keyboardType = KeyboardType.NumberPassword,
+                        isPassword = true
+                    ) { v ->
+                        val digits = v.filter { it.isDigit() }.take(6)
+                        update {
+                            it.copy(
+                                parentalPin = digits,
+                                lockSettingsWithPin = if (digits.isBlank()) false else it.lockSettingsWithPin,
+                                lockExtensionsWithPin = if (digits.isBlank()) false else it.lockExtensionsWithPin
+                            )
+                        }
+                    }
+                    if (settings.parentalPin.isNotBlank()) {
+                        SettingsSwitch(
+                            title = "Блокировать «Настройки» PIN-кодом",
+                            subtitle = "Запрашивать PIN при входе в настройки",
+                            checked = settings.lockSettingsWithPin
+                        ) { v ->
+                            update { it.copy(lockSettingsWithPin = v) }
+                        }
+                        SettingsSwitch(
+                            title = "Блокировать «Расширения» PIN-кодом",
+                            subtitle = "Запрашивать PIN при входе в плагины",
+                            checked = settings.lockExtensionsWithPin
+                        ) { v ->
+                            update { it.copy(lockExtensionsWithPin = v) }
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { showHomeOrderDialog = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Порядок лент на главной")
+                    }
+                    OutlinedButton(
+                        onClick = { showMenuOrderDialog = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Порядок и скрытие разделов меню (Ещё)")
+                    }
+                }
+            }
         }
     }
 
@@ -691,6 +815,194 @@ fun SettingsScreen(
                 update { it.copy(skippedUpdateTag = tag) }
             },
             onDismiss = { updateDialogResult = null }
+        )
+    }
+
+    if (showHomeOrderDialog) {
+        val defaultRows = remember {
+            listOf(
+                "tmdb_trend_day" to "В тренде за день",
+                "tmdb_trend_week" to "В тренде за неделю",
+                "tmdb_upcoming" to "Скоро в кино",
+                "tmdb_popular_movie" to "Популярные фильмы",
+                "tmdb_popular_tv" to "Популярные сериалы",
+                "tmdb_top_movie" to "Топ фильмов",
+                "tmdb_top_tv" to "Топ сериалов",
+                "tmdb_genre_28" to "Боевики",
+                "tmdb_genre_35" to "Комедии",
+                "tmdb_genre_878" to "Фантастика",
+                "tmdb_kw_9882" to "Космос"
+            )
+        }
+        val labelMap = remember(defaultRows) { defaultRows.toMap() }
+        val orderedIds = remember(settings.homeRowOrder) {
+            val base = defaultRows.map { it.first }
+            val current = settings.homeRowOrder.filter { it in labelMap }
+            val merged = (current + base.filter { it !in current }).toMutableList()
+            merged
+        }
+        var draftOrder by remember(showHomeOrderDialog, orderedIds) { mutableStateOf(orderedIds) }
+
+        AlertDialog(
+            onDismissRequest = { showHomeOrderDialog = false },
+            title = { Text("Порядок лент на главной") },
+            text = {
+                LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
+                    items(draftOrder.size, key = { idx -> draftOrder[idx] }) { idx ->
+                        val id = draftOrder[idx]
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                labelMap[id] ?: id,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Row {
+                                TextButton(
+                                    enabled = idx > 0,
+                                    onClick = {
+                                        val next = draftOrder.toMutableList()
+                                        val tmp = next[idx - 1]
+                                        next[idx - 1] = next[idx]
+                                        next[idx] = tmp
+                                        draftOrder = next
+                                    }
+                                ) { Text("↑") }
+                                TextButton(
+                                    enabled = idx < draftOrder.lastIndex,
+                                    onClick = {
+                                        val next = draftOrder.toMutableList()
+                                        val tmp = next[idx + 1]
+                                        next[idx + 1] = next[idx]
+                                        next[idx] = tmp
+                                        draftOrder = next
+                                    }
+                                ) { Text("↓") }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val saved = draftOrder.toList()
+                    showHomeOrderDialog = false
+                    update { it.copy(homeRowOrder = saved) }
+                }) { Text("Сохранить") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        showHomeOrderDialog = false
+                        update { it.copy(homeRowOrder = emptyList()) }
+                    }) { Text("Сбросить") }
+                    TextButton(onClick = { showHomeOrderDialog = false }) { Text("Отмена") }
+                }
+            }
+        )
+    }
+
+    if (showMenuOrderDialog) {
+        val allMenuSpecs = remember {
+            listOf(
+                "account" to "Аккаунт CUB и профили",
+                "extensions" to "Расширения и плагины",
+                "settings" to "Настройки",
+                "mytorrents" to "Мои торренты",
+                "history" to "История просмотров",
+                "timetable" to "Календарь серий",
+                "subscribes" to "Подписки",
+                "notices" to "Уведомления",
+                "achievements" to "Достижения",
+                "feed" to "Лента",
+                "relise" to "Релизы",
+                "catalog" to "Подборки",
+                "myperson" to "Персоны",
+                "filter" to "Фильтр"
+            )
+        }
+        val titleMap = remember(allMenuSpecs) { allMenuSpecs.toMap() }
+        val initialOrder = remember(settings.menuOrder) {
+            val baseIds = allMenuSpecs.map { it.first }
+            val existing = settings.menuOrder.filter { it in titleMap }
+            existing + baseIds.filter { it !in existing }
+        }
+        var draftOrder by remember(showMenuOrderDialog, initialOrder) { mutableStateOf(initialOrder) }
+        var draftHidden by remember(showMenuOrderDialog, settings.hiddenMenuIds) {
+            mutableStateOf(settings.hiddenMenuIds.toSet())
+        }
+
+        AlertDialog(
+            onDismissRequest = { showMenuOrderDialog = false },
+            title = { Text("Разделы меню «Ещё»") },
+            text = {
+                LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
+                    items(draftOrder.size, key = { idx -> draftOrder[idx] }) { idx ->
+                        val id = draftOrder[idx]
+                        val visible = id == "settings" || id !in draftHidden
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Switch(
+                                checked = visible,
+                                enabled = id != "settings",
+                                onCheckedChange = { ch ->
+                                    draftHidden = if (ch) draftHidden - id else draftHidden + id
+                                }
+                            )
+                            Text(
+                                titleMap[id] ?: id,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+                            )
+                            Row {
+                                TextButton(
+                                    enabled = idx > 0,
+                                    onClick = {
+                                        val next = draftOrder.toMutableList()
+                                        val tmp = next[idx - 1]
+                                        next[idx - 1] = next[idx]
+                                        next[idx] = tmp
+                                        draftOrder = next
+                                    }
+                                ) { Text("↑") }
+                                TextButton(
+                                    enabled = idx < draftOrder.lastIndex,
+                                    onClick = {
+                                        val next = draftOrder.toMutableList()
+                                        val tmp = next[idx + 1]
+                                        next[idx + 1] = next[idx]
+                                        next[idx] = tmp
+                                        draftOrder = next
+                                    }
+                                ) { Text("↓") }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val savedOrder = draftOrder.toList()
+                    val savedHidden = (draftHidden - "settings").toList()
+                    showMenuOrderDialog = false
+                    update { it.copy(menuOrder = savedOrder, hiddenMenuIds = savedHidden) }
+                }) { Text("Сохранить") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        showMenuOrderDialog = false
+                        update { it.copy(menuOrder = AppSettings.defaultMenuOrder(), hiddenMenuIds = emptyList()) }
+                    }) { Text("Сбросить") }
+                    TextButton(onClick = { showMenuOrderDialog = false }) { Text("Отмена") }
+                }
+            }
         )
     }
 }

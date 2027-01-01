@@ -14,15 +14,44 @@ android {
         applicationId = "com.lampa.nativeapp"
         minSdk = 24
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.0.3"
+        versionCode = 5
+        versionName = "1.0.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    val ksPath = System.getenv("LAMPA_KEYSTORE_PATH")
+    val ksPass = System.getenv("LAMPA_KEYSTORE_PASSWORD")
+    val ksAlias = System.getenv("LAMPA_KEY_ALIAS")
+    val ksKeyPass = System.getenv("LAMPA_KEY_PASSWORD")
+    val hasPersistentKeystore = !ksPath.isNullOrBlank() &&
+        !ksPass.isNullOrBlank() &&
+        !ksAlias.isNullOrBlank() &&
+        !ksKeyPass.isNullOrBlank() &&
+        file(ksPath).exists()
+
+    signingConfigs {
+        if (hasPersistentKeystore) {
+            create("lampaPersistent") {
+                storeFile = file(ksPath)
+                storePassword = ksPass
+                keyAlias = ksAlias
+                keyPassword = ksKeyPass
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            if (hasPersistentKeystore) {
+                signingConfig = signingConfigs.getByName("lampaPersistent")
+            }
+        }
         release {
             isMinifyEnabled = false
+            if (hasPersistentKeystore) {
+                signingConfig = signingConfigs.getByName("lampaPersistent")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

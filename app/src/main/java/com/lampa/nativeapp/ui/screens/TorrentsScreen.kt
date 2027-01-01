@@ -2,6 +2,7 @@ package com.lampa.nativeapp.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -124,13 +126,16 @@ fun TorrentsScreen(
         ) else null
     }
 
+    val initialQuery = remember { title.trim().ifBlank { originalTitle.trim() } }
+
     fun triggerSearch(q: String) {
         searchJob?.cancel()
         searchJob = scope.launch {
             loading = true
             errorMessage = null
+            val isClarification = q.trim().isNotEmpty() && !q.trim().equals(initialQuery, ignoreCase = true)
             try {
-                when (val outcome = container.torrentParser.search(q, movieItem)) {
+                when (val outcome = container.torrentParser.search(q, movieItem, clarification = isClarification)) {
                     is TorrentParserClient.SearchOutcome.Success -> {
                         rawResults = outcome.results
                     }
@@ -344,18 +349,52 @@ fun TorrentsScreen(
 
             when {
                 loading -> LoadingCenter("Ищем раздачи...")
-                errorMessage != null -> Column(modifier = Modifier.fillMaxSize()) {
+                errorMessage != null -> Column(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
                     EmptyOrErrorState(
                         title = "Не удалось получить торренты",
                         subtitle = errorMessage.orEmpty(),
                         isError = true,
                         onRetry = { triggerSearch(searchQuery) }
                     )
+                    Text(
+                        "Быстрое подключение Jackett:",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    ) {
+                        TorrentParserClient.JACKETT_PRESETS.take(3).forEach { preset ->
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    scope.launch {
+                                        container.settingsRepository.updateSettings {
+                                            it.copy(
+                                                parserType = com.lampa.nativeapp.data.model.ParserType.JACKETT,
+                                                jackettUrl = preset.primaryUrl,
+                                                jackettKey = preset.primaryKey,
+                                                jackettUrlTwo = preset.secondaryUrl,
+                                                jackettKeyTwo = preset.secondaryKey,
+                                                parserUseLink = preset.linkMode
+                                            )
+                                        }
+                                        triggerSearch(searchQuery)
+                                    }
+                                },
+                                label = { Text(preset.title) }
+                            )
+                        }
+                    }
                     OutlinedButton(
                         onClick = onOpenSettings,
-                        modifier = Modifier
-                            .align(Alignment.CenterHorizontally)
-                            .padding(bottom = 24.dp)
+                        modifier = Modifier.padding(top = 10.dp, bottom = 24.dp)
                     ) {
                         Text("Открыть настройки парсера")
                     }
@@ -482,14 +521,31 @@ fun TorrentsScreen(
                         .fillMaxWidth()
                         .heightIn(max = 460.dp)
                 ) {
-                    items(torr.files, key = { it.id }) { file ->
+                    itemsIndexed(torr.files, key = { _, f -> f.id }) { idx, file ->
                         ListItem(
                             headlineContent = { Text(file.displayTitle, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                             supportingContent = { Text(TorrentTitleParser.formatBytes(file.lengthBytes)) },
                             leadingContent = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
                             trailingContent = {
-                                if (file.viewed) {
-                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (file.viewed) {
+                                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    }
+                                    IconButton(onClick = {
+                                        val selectedHash = torr.hash
+                                        scope.launch {
+                                            val dlUrl = container.torrServer.buildStreamUrl(selectedHash, file)
+                                            com.lampa.nativeapp.data.remote.MediaDownloadHelper.enqueueDownload(
+                                                context, dlUrl, file.displayTitle, settings
+                                            ).onSuccess {
+                                                Toast.makeText(context, "Загрузка начата: ${file.displayTitle}", Toast.LENGTH_SHORT).show()
+                                            }.onFailure { err ->
+                                                Toast.makeText(context, err.localizedMessage ?: "Ошибка загрузки", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    }) {
+                                        Icon(Icons.Rounded.Download, contentDescription = "Скачать")
+                                    }
                                 }
                             },
                             modifier = Modifier.clickable {
@@ -498,10 +554,24 @@ fun TorrentsScreen(
                                 scope.launch {
                                     container.torrServer.markViewed(selectedHash, file.id)
                                     container.torrServer.preload(selectedHash, file.id)
-                                    val streamUrl = container.torrServer.buildStreamUrl(selectedHash, file)
+                                    val queueItems = torr.files.map { f ->
+                                        com.lampa.nativeapp.PlaybackEpisodeItem(
+                                            title = f.displayTitle,
+                                            streamUrl = container.torrServer.buildStreamUrl(selectedHash, f),
+                                            season = f.season ?: 0,
+                                            episode = f.episode ?: 0,
+                                            fileIndex = f.id
+                                        )
+                                    }
+                                    val streamUrl = queueItems[idx].streamUrl
                                     if (settings.useExternalPlayer) {
                                         launchExternalUri(streamUrl, "video/*")
                                     } else {
+                                        container.activePlaybackQueue = com.lampa.nativeapp.PlaybackQueueContext(
+                                            torrHash = selectedHash,
+                                            items = queueItems,
+                                            currentIndex = idx
+                                        )
                                         onPlayStream(
                                             streamUrl,
                                             file.displayTitle,

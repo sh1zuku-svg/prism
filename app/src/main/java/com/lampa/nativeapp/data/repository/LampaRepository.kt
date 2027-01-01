@@ -35,7 +35,8 @@ class LampaRepository(
     val settings: SettingsRepository,
     val tmdb: TmdbApi,
     val cub: CubApi,
-    private val json: Json
+    private val json: Json,
+    private val onHistoryUpdated: (() -> Unit)? = null
 ) {
     private val bookmarkDao = db.bookmarkDao()
     private val timelineDao = db.timelineDao()
@@ -93,10 +94,12 @@ class LampaRepository(
     suspend fun addToHistory(item: MediaItem) {
         bookmarkDao.upsert(item.toEntity(BookmarkType.HISTORY.key))
         cub.pushBookmark("add", BookmarkType.HISTORY.key, item)
+        onHistoryUpdated?.invoke()
     }
 
     suspend fun removeHistoryItem(cardId: Int) {
         bookmarkDao.delete(cardId, BookmarkType.HISTORY.key)
+        onHistoryUpdated?.invoke()
     }
 
     suspend fun clearBookmarks(type: BookmarkType) {
@@ -149,6 +152,7 @@ class LampaRepository(
                 percent = percent
             )
         )
+        onHistoryUpdated?.invoke()
     }
 
     suspend fun toggleEpisodeWatched(cardId: Int, season: Int, episode: Int) {

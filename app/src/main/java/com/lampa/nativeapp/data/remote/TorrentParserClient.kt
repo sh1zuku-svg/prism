@@ -20,6 +20,17 @@ import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
+data class JackettPreset(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val primaryUrl: String,
+    val primaryKey: String = "",
+    val secondaryUrl: String = "",
+    val secondaryKey: String = "",
+    val linkMode: LinkUseMode = LinkUseMode.ONE
+)
+
 class TorrentParserClient(
     private val baseClient: OkHttpClient,
     private val json: Json,
@@ -31,26 +42,40 @@ class TorrentParserClient(
         data class Error(val message: String) : SearchOutcome()
     }
 
-    suspend fun search(query: String, movie: MediaItem? = null): SearchOutcome {
+    suspend fun search(
+        query: String,
+        movie: MediaItem? = null,
+        clarification: Boolean = false
+    ): SearchOutcome {
         val settings = settingsRepository.currentSettings()
         val viewedHashes = viewedTorrentDao.observeHashes().first().toSet()
 
         return when (settings.parserType) {
-            ParserType.JACKETT -> searchJackett(query, movie, settings, viewedHashes)
-            ParserType.PROWLARR -> searchProwlarr(query, movie, settings, viewedHashes)
+            ParserType.JACKETT -> searchJackett(query, movie, clarification, settings, viewedHashes)
+            ParserType.PROWLARR -> searchProwlarr(query, movie, clarification, settings, viewedHashes)
             ParserType.TORRSERVER -> searchTorrServer(query, settings, viewedHashes)
         }
     }
 
     private fun clientWithTimeout(seconds: Int): OkHttpClient =
         baseClient.newBuilder()
-            .connectTimeout(seconds.toLong(), TimeUnit.SECONDS)
-            .readTimeout(seconds.toLong(), TimeUnit.SECONDS)
+            .connectTimeout(seconds.toLong().coerceAtLeast(5L), TimeUnit.SECONDS)
+            .readTimeout(seconds.toLong().coerceAtLeast(10L), TimeUnit.SECONDS)
+            .build()
+
+    private fun browserGetRequest(url: String): Request =
+        Request.Builder()
+            .url(url)
+            .header("User-Agent", BROWSER_USER_AGENT)
+            .header("Accept", "application/json, text/plain, */*")
+            .header("Accept-Language", "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7")
+            .get()
             .build()
 
     private suspend fun searchJackett(
         query: String,
         movie: MediaItem?,
+        clarification: Boolean,
         settings: AppSettings,
         viewedHashes: Set<String>
     ): SearchOutcome = coroutineScope {
@@ -60,32 +85,72 @@ class TorrentParserClient(
             settings.jackettUrlTwo to settings.jackettKeyTwo
         )
         if (links.isEmpty()) {
-            return@coroutineScope SearchOutcome.Error("Укажите URL парсера Jackett в настройках")
+            return@coroutineScope SearchOutcome.Error(
+                "Парсер Jackett не настроен. Выберите готовую заготовку или укажите URL в настройках."
+            )
         }
 
         val http = clientWithTimeout(settings.parserTimeoutSeconds)
         val outcomes = links.map { (rawBase, apiKey) ->
             async(Dispatchers.IO) {
-                val base = normalizeBaseUrl(rawBase)
+                val primaryBase = normalizeBaseUrl(rawBase)
                 val indexer = if (settings.jackettHealthyOnly) "status:healthy" else "all"
-                val qEnc = URLEncoder.encode(query.trim(), "UTF-8")
-                val url = buildString {
-                    append("$base/api/v2.0/indexers/$indexer/results?apikey=${URLEncoder.encode(apiKey, "UTF-8")}&Query=$qEnc")
-                    if (movie != null) {
-                        append("&title=${URLEncoder.encode(movie.title, "UTF-8")}")
-                        if (movie.originalTitle.isNotBlank()) {
-                            append("&title_original=${URLEncoder.encode(movie.originalTitle, "UTF-8")}")
-                        }
-                        if (movie.year.isNotBlank()) append("&year=${movie.year}")
-                        append("&is_serial=${if (movie.mediaType == MediaType.TV) 2 else 1}")
-                        append("&Category[]=${if (movie.mediaType == MediaType.TV) 5000 else 2000}")
+                val firstOutcome = executeJackettWithFallback(
+                    http = http,
+                    base = primaryBase,
+                    indexer = indexer,
+                    apiKey = apiKey,
+                    query = query,
+                    movie = movie,
+                    clarification = clarification,
+                    viewedHashes = viewedHashes
+                )
+                // Some JacRed mirrors return 0 results or 400 on status:healthy — automatically retry "all"
+                if (indexer != "all" &&
+                    (firstOutcome is SearchOutcome.Error ||
+                        (firstOutcome is SearchOutcome.Success && firstOutcome.results.isEmpty()))
+                ) {
+                    val allOutcome = executeJackettWithFallback(
+                        http = http,
+                        base = primaryBase,
+                        indexer = "all",
+                        apiKey = apiKey,
+                        query = query,
+                        movie = movie,
+                        clarification = clarification,
+                        viewedHashes = viewedHashes
+                    )
+                    if (allOutcome is SearchOutcome.Success && allOutcome.results.isNotEmpty()) {
+                        return@async allOutcome
                     }
                 }
-                executeJackettRequest(http, url, base, viewedHashes)
+                firstOutcome
             }
         }.awaitAll()
 
         mergeOutcomes(outcomes)
+    }
+
+    private fun executeJackettWithFallback(
+        http: OkHttpClient,
+        base: String,
+        indexer: String,
+        apiKey: String,
+        query: String,
+        movie: MediaItem?,
+        clarification: Boolean,
+        viewedHashes: Set<String>
+    ): SearchOutcome {
+        val url = buildJackettUrl(base, indexer, apiKey, query, movie, clarification)
+        val primary = executeJackettRequest(http, url, base, viewedHashes)
+        if (primary is SearchOutcome.Success) return primary
+
+        // Retry with alternate scheme if a public domain failed under http:// (e.g. HTTP 403 on http://jac.red)
+        // or if https:// failed without explicit port
+        val altBase = toggleSchemeFallback(base) ?: return primary
+        val altUrl = buildJackettUrl(altBase, indexer, apiKey, query, movie, clarification)
+        val altOutcome = executeJackettRequest(http, altUrl, altBase, viewedHashes)
+        return if (altOutcome is SearchOutcome.Success) altOutcome else primary
     }
 
     private fun executeJackettRequest(
@@ -95,10 +160,15 @@ class TorrentParserClient(
         viewedHashes: Set<String>
     ): SearchOutcome {
         return runCatching {
-            val req = Request.Builder().url(url).get().build()
+            val req = browserGetRequest(url)
             http.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) {
-                    return SearchOutcome.Error("Jackett ответил ошибкой HTTP ${resp.code} ($base)")
+                    val hint = when (resp.code) {
+                        401, 403 -> " (доступ отклонён / проверьте HTTPS или API-ключ)"
+                        404 -> " (проверьте адрес сервера)"
+                        else -> ""
+                    }
+                    return SearchOutcome.Error("Jackett ответил ошибкой HTTP ${resp.code} ($base)$hint")
                 }
                 val body = resp.body?.string() ?: return SearchOutcome.Error("Пустой ответ от $base")
                 val root = json.parseToJsonElement(body).asObjectOrNull()
@@ -139,6 +209,7 @@ class TorrentParserClient(
     private suspend fun searchProwlarr(
         query: String,
         movie: MediaItem?,
+        clarification: Boolean,
         settings: AppSettings,
         viewedHashes: Set<String>
     ): SearchOutcome = coroutineScope {
@@ -156,15 +227,15 @@ class TorrentParserClient(
             async(Dispatchers.IO) {
                 val base = normalizeBaseUrl(rawBase)
                 val qEnc = URLEncoder.encode(query.trim(), "UTF-8")
-                val type = if (movie?.mediaType == MediaType.TV) "tvsearch" else "search"
+                val type = if (!clarification && movie?.mediaType == MediaType.TV) "tvsearch" else "search"
                 val url = buildString {
                     append("$base/api/v1/search?apikey=${URLEncoder.encode(apiKey, "UTF-8")}&query=$qEnc&type=$type")
-                    if (movie != null) {
+                    if (!clarification && movie != null) {
                         append("&categories=${if (movie.mediaType == MediaType.TV) 5000 else 2000}")
                     }
                 }
                 runCatching {
-                    val req = Request.Builder().url(url).get().build()
+                    val req = browserGetRequest(url)
                     http.newCall(req).execute().use { resp ->
                         if (!resp.isSuccessful) {
                             return@async SearchOutcome.Error("Prowlarr ошибка HTTP ${resp.code} ($base)")
@@ -229,7 +300,10 @@ class TorrentParserClient(
                 val qEnc = URLEncoder.encode(query.trim(), "UTF-8")
                 val url = "$base$path?query=$qEnc"
                 runCatching {
-                    val builder = Request.Builder().url(url).get()
+                    val builder = Request.Builder()
+                        .url(url)
+                        .header("User-Agent", BROWSER_USER_AGENT)
+                        .get()
                     TorrServerClient.applyAuthHeader(builder, settings)
                     http.newCall(builder.build()).execute().use { resp ->
                         if (!resp.isSuccessful) {
@@ -291,7 +365,8 @@ class TorrentParserClient(
 
     private fun mergeOutcomes(outcomes: List<SearchOutcome>): SearchOutcome {
         val successes = outcomes.filterIsInstance<SearchOutcome.Success>()
-        if (successes.isEmpty()) {
+        val nonEmpty = successes.filter { it.results.isNotEmpty() }
+        if (nonEmpty.isEmpty() && successes.isEmpty()) {
             val firstErr = outcomes.filterIsInstance<SearchOutcome.Error>().firstOrNull()?.message
                 ?: "Не удалось выполнить поиск"
             return SearchOutcome.Error(firstErr)
@@ -312,5 +387,98 @@ class TorrentParserClient(
             one.takeIf { it.first.isNotBlank() },
             two.takeIf { it.first.isNotBlank() }
         )
+    }
+
+    companion object {
+        const val BROWSER_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+        val JACKETT_PRESETS = listOf(
+            JackettPreset(
+                id = "jacred_combo",
+                title = "JacRed RU + Jac.Red (Рекомендуемый)",
+                subtitle = "Оба публичных парсера без API-ключа",
+                primaryUrl = "https://jac-red.ru",
+                primaryKey = "",
+                secondaryUrl = "https://jac.red",
+                secondaryKey = "",
+                linkMode = LinkUseMode.BOTH
+            ),
+            JackettPreset(
+                id = "jac_red_ru",
+                title = "Jac-Red.ru",
+                subtitle = "Быстрый публичный агрегатор (без ключа)",
+                primaryUrl = "https://jac-red.ru",
+                primaryKey = ""
+            ),
+            JackettPreset(
+                id = "jac_red",
+                title = "Jac.Red",
+                subtitle = "Классический парсер Lampa (без ключа)",
+                primaryUrl = "https://jac.red",
+                primaryKey = ""
+            ),
+            JackettPreset(
+                id = "viewbox",
+                title = "Viewbox JacRed",
+                subtitle = "Зеркало jacred.viewbox.dev (ключ: viewbox)",
+                primaryUrl = "https://jacred.viewbox.dev",
+                primaryKey = "viewbox"
+            ),
+            JackettPreset(
+                id = "jacred_pro",
+                title = "JacRed Pro",
+                subtitle = "Публичное зеркало jacred.pro",
+                primaryUrl = "https://jacred.pro",
+                primaryKey = ""
+            ),
+            JackettPreset(
+                id = "local_jackett",
+                title = "Свой локальный Jackett",
+                subtitle = "Шаблон http://192.168.1.100:9117",
+                primaryUrl = "http://192.168.1.100:9117",
+                primaryKey = ""
+            )
+        )
+
+        fun buildJackettUrl(
+            base: String,
+            indexer: String,
+            apiKey: String,
+            query: String,
+            movie: MediaItem?,
+            clarification: Boolean = false
+        ): String = buildString {
+            val qEnc = URLEncoder.encode(query.trim(), "UTF-8")
+            append("$base/api/v2.0/indexers/$indexer/results?apikey=${URLEncoder.encode(apiKey, "UTF-8")}&Query=$qEnc")
+            if (movie != null) {
+                if (!clarification) {
+                    append("&title=${URLEncoder.encode(movie.title, "UTF-8")}")
+                    if (movie.originalTitle.isNotBlank()) {
+                        append("&title_original=${URLEncoder.encode(movie.originalTitle, "UTF-8")}")
+                    }
+                }
+                val yr = movie.year.take(4)
+                if (yr.length == 4) append("&year=$yr")
+                append("&is_serial=${if (movie.mediaType == MediaType.TV) 2 else 1}")
+                if (!clarification) {
+                    append("&Category[]=${if (movie.mediaType == MediaType.TV) 5000 else 2000}")
+                }
+            }
+        }
+
+        internal fun toggleSchemeFallback(base: String): String? {
+            val hostPart = base.removePrefix("https://").removePrefix("http://").substringBefore('/')
+            val isIpOrLocal = hostPart.startsWith("localhost", ignoreCase = true) ||
+                hostPart.startsWith("127.") ||
+                hostPart.startsWith("192.168.") ||
+                hostPart.startsWith("10.")
+            if (isIpOrLocal) return null
+            return when {
+                base.startsWith("http://", ignoreCase = true) -> "https://" + base.substring(7)
+                base.startsWith("https://", ignoreCase = true) -> "http://" + base.substring(8)
+                else -> null
+            }
+        }
     }
 }

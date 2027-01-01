@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BookmarkAdded
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DynamicFeed
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.People
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
@@ -81,6 +83,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lampa.nativeapp.AppContainer
+import com.lampa.nativeapp.data.model.AppSettings
 import com.lampa.nativeapp.data.model.CubAccount
 import com.lampa.nativeapp.data.model.CubExtension
 import com.lampa.nativeapp.data.model.CubProfile
@@ -93,6 +96,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MoreMenuScreen(
+    container: AppContainer,
     onOpenFeed: () -> Unit,
     onOpenReleases: () -> Unit,
     onOpenCollections: () -> Unit,
@@ -108,22 +112,28 @@ fun MoreMenuScreen(
     onOpenExtensions: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
-    val entries = listOf(
-        MenuEntry("Аккаунт CUB и профили", "Синхронизация закладок и таймкодов", Icons.Rounded.AccountCircle, onOpenAccount),
-        MenuEntry("Расширения и плагины", "Каталог плагинов CUB и свои JS-скрипты", Icons.Rounded.Extension, onOpenExtensions),
-        MenuEntry("Настройки", "Material You, TMDB, Парсер, TorrServer, Плеер", Icons.Rounded.Settings, onOpenSettings),
-        MenuEntry("Мои торренты", "Торренты на TorrServer", Icons.Rounded.CloudDownload, onOpenMyTorrents),
-        MenuEntry("История просмотров", "Просмотренные фильмы и сериалы", Icons.Rounded.History, onOpenHistory),
-        MenuEntry("Календарь серий", "Расписание выхода новых эпизодов", Icons.Rounded.CalendarMonth, onOpenTimetable),
-        MenuEntry("Подписки", "Отслеживаемые сериалы и озвучки", Icons.Rounded.BookmarkAdded, onOpenSubscribes),
-        MenuEntry("Уведомления", "События и релизы", Icons.Rounded.Notifications, onOpenNotices),
-        MenuEntry("Достижения", "Прогресс аккаунта CUB", Icons.Rounded.EmojiEvents, onOpenAchievements),
-        MenuEntry("Лента", "Новые серии, трейлеры и топы", Icons.Rounded.DynamicFeed, onOpenFeed),
-        MenuEntry("Релизы", "Новые цифровые релизы", Icons.Rounded.HighQuality, onOpenReleases),
-        MenuEntry("Подборки", "Коллекции CUB", Icons.Rounded.AutoAwesome, onOpenCollections),
-        MenuEntry("Персоны", "Популярные актёры и режиссёры", Icons.Rounded.People, onOpenPersons),
-        MenuEntry("Фильтр", "Расширенный поиск по параметрам", Icons.Rounded.FilterList, onOpenFilter)
+    val settings by container.settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
+    val allEntries = listOf(
+        MenuEntry("account", "Аккаунт CUB и профили", "Синхронизация закладок и таймкодов", Icons.Rounded.AccountCircle, onOpenAccount),
+        MenuEntry("extensions", "Расширения и плагины", "Каталог плагинов CUB и свои JS-скрипты", Icons.Rounded.Extension, onOpenExtensions),
+        MenuEntry("settings", "Настройки", "Material You, TMDB, Парсер, TorrServer, Плеер", Icons.Rounded.Settings, onOpenSettings),
+        MenuEntry("mytorrents", "Мои торренты", "Торренты на TorrServer", Icons.Rounded.CloudDownload, onOpenMyTorrents),
+        MenuEntry("history", "История просмотров", "Просмотренные фильмы и сериалы", Icons.Rounded.History, onOpenHistory),
+        MenuEntry("timetable", "Календарь серий", "Расписание выхода новых эпизодов", Icons.Rounded.CalendarMonth, onOpenTimetable),
+        MenuEntry("subscribes", "Подписки", "Отслеживаемые сериалы и озвучки", Icons.Rounded.BookmarkAdded, onOpenSubscribes),
+        MenuEntry("notices", "Уведомления", "События и релизы", Icons.Rounded.Notifications, onOpenNotices),
+        MenuEntry("achievements", "Достижения", "Прогресс аккаунта CUB", Icons.Rounded.EmojiEvents, onOpenAchievements),
+        MenuEntry("feed", "Лента", "Новые серии, трейлеры и топы", Icons.Rounded.DynamicFeed, onOpenFeed),
+        MenuEntry("relise", "Релизы", "Новые цифровые релизы", Icons.Rounded.HighQuality, onOpenReleases),
+        MenuEntry("catalog", "Подборки", "Коллекции CUB", Icons.Rounded.AutoAwesome, onOpenCollections),
+        MenuEntry("myperson", "Персоны", "Популярные актёры и режиссёры", Icons.Rounded.People, onOpenPersons),
+        MenuEntry("filter", "Фильтр", "Расширенный поиск по параметрам", Icons.Rounded.FilterList, onOpenFilter)
     )
+    val hiddenSet = settings.hiddenMenuIds.toSet() - "settings"
+    val orderRank = settings.menuOrder.withIndex().associate { it.value to it.index }
+    val entries = allEntries
+        .filter { it.id !in hiddenSet }
+        .sortedBy { orderRank[it.id] ?: Int.MAX_VALUE }
 
     Scaffold(
         topBar = { TopAppBar(title = { Text("Меню Lampa") }) }
@@ -135,7 +145,7 @@ fun MoreMenuScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            items(entries) { item ->
+            items(entries, key = { it.id }) { item ->
                 Card(
                     onClick = item.onClick,
                     shape = RoundedCornerShape(18.dp),
@@ -155,6 +165,7 @@ fun MoreMenuScreen(
 }
 
 private data class MenuEntry(
+    val id: String,
     val title: String,
     val subtitle: String,
     val icon: ImageVector,
@@ -508,6 +519,7 @@ fun ExtensionsScreen(
     var storeError by remember { mutableStateOf<String?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
     var newPluginUrl by remember { mutableStateOf("") }
+    var pluginQuery by rememberSaveable { mutableStateOf("") }
 
     suspend fun loadStore() {
         loadingStore = true
@@ -592,6 +604,23 @@ fun ExtensionsScreen(
             item {
                 Spacer(Modifier.height(10.dp))
                 Text("Магазин расширений CUB", style = MaterialTheme.typography.titleLarge)
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = pluginQuery,
+                    onValueChange = { pluginQuery = it },
+                    placeholder = { Text("Поиск по плагинам...") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (pluginQuery.isNotEmpty()) {
+                            IconButton(onClick = { pluginQuery = "" }) {
+                                Icon(Icons.Rounded.Clear, contentDescription = "Очистить")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
 
             when {
@@ -606,40 +635,49 @@ fun ExtensionsScreen(
                         )
                     }
                 }
-                else -> storeCategories.forEach { (categoryTitle, list) ->
-                    item("cat_$categoryTitle") {
-                        Text(categoryTitle, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-                    }
-                    items(list, key = { "${categoryTitle}_${it.id}" }) { ext ->
-                        val isInstalled = installed.any { it.url == ext.url }
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-                        ) {
-                            ListItem(
-                                headlineContent = { Text(ext.name) },
-                                supportingContent = {
-                                    Text(
-                                        buildString {
-                                            if (ext.author.isNotBlank()) append("Автор: ${ext.author} • ")
-                                            append(ext.description)
-                                        },
-                                        maxLines = 3,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                trailingContent = {
-                                    if (isInstalled) {
-                                        TextButton(onClick = {
-                                            scope.launch { container.repository.removePlugin(ext.url) }
-                                        }) { Text("Удалить") }
-                                    } else {
-                                        Button(onClick = {
-                                            scope.launch { container.repository.addPlugin(ext.url, ext.name, isFromCub = true) }
-                                        }) { Text("Установить") }
+                else -> {
+                    val q = pluginQuery.trim()
+                    storeCategories.forEach { (categoryTitle, list) ->
+                        val filteredList = if (q.isBlank()) list else list.filter {
+                            it.name.contains(q, ignoreCase = true) ||
+                                it.description.contains(q, ignoreCase = true) ||
+                                it.author.contains(q, ignoreCase = true)
+                        }
+                        if (filteredList.isEmpty()) return@forEach
+                        item("cat_$categoryTitle") {
+                            Text(categoryTitle, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                        }
+                        items(filteredList, key = { "${categoryTitle}_${it.id}" }) { ext ->
+                            val isInstalled = installed.any { it.url == ext.url }
+                            Card(
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+                            ) {
+                                ListItem(
+                                    headlineContent = { Text(ext.name) },
+                                    supportingContent = {
+                                        Text(
+                                            buildString {
+                                                if (ext.author.isNotBlank()) append("Автор: ${ext.author} • ")
+                                                append(ext.description)
+                                            },
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    trailingContent = {
+                                        if (isInstalled) {
+                                            TextButton(onClick = {
+                                                scope.launch { container.repository.removePlugin(ext.url) }
+                                            }) { Text("Удалить") }
+                                        } else {
+                                            Button(onClick = {
+                                                scope.launch { container.repository.addPlugin(ext.url, ext.name, isFromCub = true) }
+                                            }) { Text("Установить") }
+                                        }
                                     }
-                                }
-                            )
+                                )
+                            }
                         }
                     }
                 }

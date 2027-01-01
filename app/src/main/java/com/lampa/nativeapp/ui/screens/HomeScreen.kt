@@ -113,7 +113,14 @@ fun HomeScreen(
         isRefreshing = false
     }
 
-    LaunchedEffect(settings.catalogSource, settings.tmdbLanguage, settings.onlyReleased, settings.useTmdbProxy, settings.cubDomain) {
+    LaunchedEffect(
+        settings.catalogSource,
+        settings.tmdbLanguage,
+        settings.onlyReleased,
+        settings.useTmdbProxy,
+        settings.cubDomain,
+        settings.homeRowOrder
+    ) {
         loadData(refresh = false)
     }
 

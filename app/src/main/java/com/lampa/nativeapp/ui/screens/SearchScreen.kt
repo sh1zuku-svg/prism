@@ -1,5 +1,11 @@
 package com.lampa.nativeapp.ui.screens
 
+import android.app.Activity
+import android.content.Intent
+import android.speech.RecognizerIntent
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -54,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -85,6 +93,7 @@ fun SearchScreen(
     onOpenMoreList: (String, String, String, MediaType) -> Unit,
     onOpenTorrentSearch: (MediaType, Int, String, String, String) -> Unit
 ) {
+    val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val settings by container.settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
     val history by container.repository.observeSearchHistory().collectAsState(initial = emptyList())
@@ -96,6 +105,18 @@ fun SearchScreen(
     var personResults by remember { mutableStateOf<List<CastMember>>(emptyList()) }
     var torrentResults by remember { mutableStateOf<List<TorrentResult>>(emptyList()) }
     var isSearching by remember { mutableStateOf(false) }
+
+    val voiceLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        if (res.resultCode == Activity.RESULT_OK) {
+            val spoken = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
+            if (!spoken.isNullOrBlank()) {
+                query = spoken
+                scope.launch { container.repository.recordSearchQuery(spoken) }
+            }
+        }
+    }
 
     LaunchedEffect(query, settings.parseInGlobalSearch) {
         val trimmed = query.trim()
@@ -146,9 +167,23 @@ fun SearchScreen(
                 placeholder = { Text("Название фильма, сериала или актёр...") },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Rounded.Clear, contentDescription = "Очистить")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Rounded.Clear, contentDescription = "Очистить")
+                            }
+                        }
+                        IconButton(onClick = {
+                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                putExtra(RecognizerIntent.EXTRA_PROMPT, "Назовите фильм или сериал")
+                            }
+                            runCatching { voiceLauncher.launch(intent) }
+                                .onFailure {
+                                    Toast.makeText(context, "Голосовой ввод недоступен на устройстве", Toast.LENGTH_SHORT).show()
+                                }
+                        }) {
+                            Icon(Icons.Rounded.Mic, contentDescription = "Голосовой поиск")
                         }
                     }
                 },
