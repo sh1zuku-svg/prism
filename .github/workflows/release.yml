@@ -29,12 +29,13 @@ jobs:
         run: ./gradlew testDebugUnitTest
 
       - name: Decode Signing Keystore
-        if: ${{ secrets.LAMPA_KEYSTORE_BASE64 != '' }}
         env:
           KEYSTORE_B64: ${{ secrets.LAMPA_KEYSTORE_BASE64 }}
         run: |
-          echo "$KEYSTORE_B64" | base64 -d > "${RUNNER_TEMP}/lampa-signing.jks"
-          echo "LAMPA_KEYSTORE_PATH=${RUNNER_TEMP}/lampa-signing.jks" >> "$GITHUB_ENV"
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "${RUNNER_TEMP}/lampa-signing.jks"
+            echo "LAMPA_KEYSTORE_PATH=${RUNNER_TEMP}/lampa-signing.jks" >> "$GITHUB_ENV"
+          fi
 
       - name: Build Debug APK
         env:
