@@ -25,7 +25,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
@@ -36,6 +35,8 @@ import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
 
 @Immutable
 data class PluginActionItem(
@@ -128,21 +129,27 @@ internal object PluginBridgeParser {
 }
 
 /**
- * Hybrid headless WebView runtime implementing core Lampa JS APIs + jQuery/DOM shim
+ * Hybrid headless WebView runtime implementing core Lampa JS APIs over real Chromium DOM
  * (`window.Lampa`, `$`, `Lampa.Reguest`, `Lampa.Select`, `Lampa.Modal`, `Lampa.Activity`,
  * `Lampa.Storage` persisted to SharedPreferences, `Lampa.Player`) and routing JS actions,
  * selection sheets, and playback playlists to native Jetpack Compose UI.
  */
 class PluginBridge(
     private val context: Context,
-    private val httpClient: OkHttpClient,
+    httpClient: OkHttpClient,
     private val json: Json
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val storagePrefs = context.getSharedPreferences("prism_plugin_storage", Context.MODE_PRIVATE)
+    private val pluginHttpClient: OkHttpClient = httpClient.newBuilder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(20, TimeUnit.SECONDS)
+        .build()
 
     private var webView: WebView? = null
+    private var shimReady: Boolean = false
     private var loadedUrls: List<String> = emptyList()
     private val cachedScripts = mutableMapOf<String, String>()
     private var lastCardItem: MediaItem? = null
@@ -174,6 +181,11 @@ class PluginBridge(
 
         if (cleaned.isEmpty()) {
             _loadedPluginCount.value = 0
+            shimReady = false
+            mainHandler.post {
+                webView?.destroy()
+                webView = null
+            }
             return
         }
 
@@ -181,24 +193,23 @@ class PluginBridge(
             val scripts = cleaned.mapNotNull { url ->
                 val script = cachedScripts[url] ?: fetchScript(url)?.also { cachedScripts[url] = it }
                 if (script == null) {
-                    appendLog("Не удалось загрузить скрипт: $url")
+                    appendLog("Не удалось загрузить: $url")
                     null
                 } else {
-                    appendLog("Загружен плагин: $url (${script.length / 1024} KB)")
+                    appendLog("Загружен: $url (${script.length / 1024} KB)")
                     url to script
                 }
             }
             _loadedPluginCount.value = scripts.size
             withContext(Dispatchers.Main) {
                 initAndRun(scripts)
-                lastCardItem?.let { dispatchCardOpened(it) }
             }
         }
     }
 
     fun dispatchCardOpened(item: MediaItem) {
         lastCardItem = item
-        if (loadedUrls.isEmpty()) return
+        if (loadedUrls.isEmpty() || !shimReady) return
         val mediaJson = buildCardJson(item)
         mainHandler.post {
             evalJs("window.__prismDispatchFull && window.__prismDispatchFull($mediaJson);")
@@ -206,17 +217,17 @@ class PluginBridge(
     }
 
     fun triggerAction(actionId: String) {
-        val safeId = escapeJsString(actionId)
+        val safe = JSONObject.quote(actionId)
         mainHandler.post {
-            evalJs("window.__prismTriggerAction && window.__prismTriggerAction('$safeId');")
+            evalJs("window.__prismTriggerAction && window.__prismTriggerAction($safe);")
         }
     }
 
     fun selectModalItem(modalId: String, index: Int) {
         _activeModal.value = null
-        val safeId = escapeJsString(modalId)
+        val safe = JSONObject.quote(modalId)
         mainHandler.post {
-            evalJs("window.__prismModalSelect && window.__prismModalSelect('$safeId', $index);")
+            evalJs("window.__prismModalSelect && window.__prismModalSelect($safe, $index);")
         }
     }
 
@@ -224,9 +235,9 @@ class PluginBridge(
         if (_activeModal.value?.modalId == modalId) {
             _activeModal.value = null
         }
-        val safeId = escapeJsString(modalId)
+        val safe = JSONObject.quote(modalId)
         mainHandler.post {
-            evalJs("window.__prismModalClose && window.__prismModalClose('$safeId');")
+            evalJs("window.__prismModalClose && window.__prismModalClose($safe);")
         }
     }
 
@@ -236,6 +247,7 @@ class PluginBridge(
 
     fun destroy() {
         mainHandler.post {
+            shimReady = false
             webView?.destroy()
             webView = null
         }
@@ -247,50 +259,54 @@ class PluginBridge(
 
     private fun appendLog(line: String) {
         val current = _pluginLogs.value
-        val updated = (current + line).takeLast(40)
-        _pluginLogs.value = updated
+        if (current.lastOrNull() == line) return
+        _pluginLogs.value = (current + line).takeLast(40)
     }
 
     private fun fetchScript(url: String): String? = runCatching {
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "Prism/1.2.0 (Android)")
+            .header(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36"
+            )
             .build()
-        httpClient.newCall(req).execute().use { resp ->
+        pluginHttpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) null else resp.body?.string()
         }
     }.getOrNull()
 
     private fun buildStorageInitJson(): String {
-        val entries = storagePrefs.all.entries.mapNotNull { (k, v) ->
-            val strVal = v?.toString() ?: return@mapNotNull null
-            "\"${escapeJsString(k)}\":\"${escapeJsString(strVal)}\""
+        val obj = JSONObject()
+        storagePrefs.all.entries.forEach { (k, v) ->
+            if (v != null) obj.put(k, v.toString())
         }
-        return "{${entries.joinToString(",")}}"
+        return obj.toString()
     }
 
     private fun buildCardJson(item: MediaItem): String {
         val type = item.mediaType.apiValue
-        return """{
-            "id": ${item.id},
-            "method": "$type",
-            "type": "$type",
-            "title": "${escapeJsString(item.title)}",
-            "name": "${escapeJsString(item.title)}",
-            "original_title": "${escapeJsString(item.originalTitle)}",
-            "original_name": "${escapeJsString(item.originalTitle)}",
-            "release_date": "${escapeJsString(item.releaseDate)}",
-            "first_air_date": "${escapeJsString(item.releaseDate)}",
-            "imdb_id": "${escapeJsString(item.imdbId.orEmpty())}",
-            "poster_path": "${escapeJsString(item.posterPath.orEmpty())}",
-            "backdrop_path": "${escapeJsString(item.backdropPath.orEmpty())}",
-            "vote_average": ${item.voteAverage},
-            "overview": "${escapeJsString(item.overview)}"
-        }""".trimIndent()
+        return JSONObject().apply {
+            put("id", item.id)
+            put("method", type)
+            put("type", type)
+            put("title", item.title)
+            put("name", item.title)
+            put("original_title", item.originalTitle)
+            put("original_name", item.originalTitle)
+            put("release_date", item.releaseDate)
+            put("first_air_date", item.releaseDate)
+            put("imdb_id", item.imdbId.orEmpty())
+            put("poster_path", item.posterPath.orEmpty())
+            put("backdrop_path", item.backdropPath.orEmpty())
+            put("vote_average", item.voteAverage)
+            put("overview", item.overview)
+        }.toString()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun initAndRun(scripts: List<Pair<String, String>>) {
+        shimReady = false
         webView?.destroy()
         val wv = WebView(context).apply {
             settings.javaScriptEnabled = true
@@ -298,9 +314,8 @@ class PluginBridge(
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             webChromeClient = object : WebChromeClient() {
                 override fun onConsoleMessage(msg: ConsoleMessage): Boolean {
-                    val lvl = msg.messageLevel()
-                    if (lvl == ConsoleMessage.MessageLevel.ERROR || lvl == ConsoleMessage.MessageLevel.WARNING) {
-                        appendLog("[JS ${lvl.name}] ${msg.message()}")
+                    if (msg.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                        appendLog("[JS] ${msg.message()}")
                     }
                     return true
                 }
@@ -311,24 +326,38 @@ class PluginBridge(
 
         val storageInit = buildStorageInitJson()
         val html = buildString {
-            append("<!DOCTYPE html><html><head><meta charset='utf-8'></head><body><script>")
+            append("<!DOCTYPE html><html><head><meta charset='utf-8'></head><body>")
+            append("<div id='prism-full-root'><div class='full-start__buttons full-start-new__buttons full-start__buttons-scroll'></div></div>")
+            append("<script>")
             append(buildLampaRuntimeShim(storageInit))
-            append("</script>")
-            scripts.forEachIndexed { idx, (url, body) ->
-                append("<script>")
-                append("try { ")
-                append(body)
-                append(" } catch(e) { if (window.NativeBridge) NativeBridge.onLog('Plugin #" + idx + " (" + escapeJsString(url) + ") error: ' + (e && e.message ? e.message : e)); }")
-                append("</script>")
-            }
-            append("<script>try { if (window.Lampa && Lampa.Listener) Lampa.Listener.send('app', { type: 'ready' }); } catch(e) {}</script>")
-            append("</body></html>")
+            append("</script></body></html>")
         }
-        wv.webViewClient = object : WebViewClient() {}
+
+        var booted = false
+        wv.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                if (booted || view !== webView) return
+                booted = true
+                scripts.forEach { (scriptUrl, body) ->
+                    val qUrl = JSONObject.quote(scriptUrl)
+                    val qBody = JSONObject.quote(body)
+                    view?.evaluateJavascript(
+                        "window.__prismRunPlugin && window.__prismRunPlugin($qUrl, $qBody);",
+                        null
+                    )
+                }
+                view?.evaluateJavascript(
+                    "window.__prismFinishBoot && window.__prismFinishBoot();",
+                    null
+                )
+                shimReady = true
+                lastCardItem?.let { dispatchCardOpened(it) }
+            }
+        }
         wv.loadDataWithBaseURL("https://lampa.mx/", html, "text/html", "UTF-8", null)
     }
 
-    private fun buildLampaRuntimeShim(storageInitJson: String): String {
+    internal fun buildLampaRuntimeShim(storageInitJson: String): String {
         return """
         (function() {
             var _actions = {};
@@ -338,331 +367,377 @@ class PluginBridge(
             var _playlist = [];
             var _storageCache = $storageInitJson || {};
             var _currentCardKey = '';
-            var _renderButtons = null;
+            var _renderButtons = document.querySelector('#prism-full-root .full-start__buttons');
+            var _fullRoot = document.getElementById('prism-full-root');
 
             function nextId(prefix) { return (prefix || 'id_') + (_seq++); }
 
-            // Lightweight DOM node & jQuery-compatible wrapper
-            function LNode(tag) {
-                this._isLNode = true;
-                this.tagName = (tag || 'div').toLowerCase();
-                this._classes = {};
-                this._attrs = {};
-                this._data = {};
-                this._css = {};
-                this._text = '';
-                this._children = [];
-                this._parent = null;
-                this._events = {};
+            function noop() {}
+            function makeSafeProxy(target, label) {
+                if (typeof Proxy === 'undefined') return target;
+                return new Proxy(target, {
+                    get: function(obj, prop) {
+                        if (prop in obj) return obj[prop];
+                        if (typeof prop === 'symbol') return undefined;
+                        if (prop === 'toJSON' || prop === 'then') return undefined;
+                        return noop;
+                    }
+                });
             }
 
-            LNode.prototype._emit = function(evt, extra) {
-                var list = this._events[evt] || [];
-                for (var i = 0; i < list.length; i++) {
-                    try { list[i].call(this, { type: evt, target: this, currentTarget: this, preventDefault: function(){}, stopPropagation: function(){} }, extra); }
-                    catch(e) { if (window.NativeBridge) NativeBridge.onLog('Handler error (' + evt + '): ' + (e && e.message ? e.message : e)); }
-                }
-            };
-
-            LNode.prototype.getTextDeep = function() {
-                var t = this._text ? String(this._text).trim() : '';
-                var parts = t ? [t] : [];
-                for (var i = 0; i < this._children.length; i++) {
-                    var childText = this._children[i].getTextDeep ? this._children[i].getTextDeep() : '';
-                    if (childText) parts.push(childText);
-                }
-                return parts.join(' ').replace(/\s+/g, ' ').trim();
-            };
-
-            LNode.prototype.matchSelector = function(sel) {
-                if (!sel || typeof sel !== 'string') return false;
-                var parts = sel.split(',');
-                for (var p = 0; p < parts.length; p++) {
-                    var fullSel = parts[p].trim();
-                    if (!fullSel) continue;
-                    var tokens = fullSel.split(/\s+/);
-                    var s = tokens[tokens.length - 1];
-                    if (s.charAt(0) === '.') {
-                        var cls = s.slice(1).split(/[.:[]/)[0];
-                        if (this._classes[cls]) return true;
-                    } else if (s.charAt(0) === '#') {
-                        if (this._attrs.id === s.slice(1).split(/[.:[]/)[0]) return true;
-                    } else {
-                        if (this.tagName === s.split(/[.:[]/)[0].toLowerCase()) return true;
-                    }
-                }
-                return false;
-            };
-
-            LNode.prototype.findList = function(sel, out) {
-                out = out || [];
-                for (var i = 0; i < this._children.length; i++) {
-                    var c = this._children[i];
-                    if (c.matchSelector && c.matchSelector(sel)) out.push(c);
-                    if (c.findList) c.findList(sel, out);
-                }
-                return out;
-            };
-
+            // Minimal real-DOM jQuery-compatible wrapper
+            function isElement(n) { return n && n.nodeType === 1; }
             function parseHtmlFragment(htmlStr) {
-                var s = String(htmlStr || '').trim();
-                var rootTagMatch = s.match(/^<([a-zA-Z0-9-]+)/);
-                var node = new LNode(rootTagMatch ? rootTagMatch[1] : 'div');
-                var classMatch = s.match(/\bclass\s*=\s*["']([^"']*)["']/i);
-                if (classMatch) {
-                    classMatch[1].split(/\s+/).forEach(function(c) { if (c) node._classes[c] = true; });
+                var tpl = document.createElement('template');
+                tpl.innerHTML = String(htmlStr || '').trim();
+                var nodes = [];
+                var kids = tpl.content.childNodes;
+                for (var i = 0; i < kids.length; i++) {
+                    if (kids[i].nodeType === 1) nodes.push(kids[i]);
                 }
-                var idMatch = s.match(/\bid\s*=\s*["']([^"']*)["']/i);
-                if (idMatch) node._attrs.id = idMatch[1];
+                if (!nodes.length) {
+                    var div = document.createElement('div');
+                    if (htmlStr) div.textContent = String(htmlStr);
+                    nodes.push(div);
+                }
+                return nodes;
+            }
 
-                // Extract inner button/span/selector blocks for readable label extraction
-                var cleanText = s.replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
-                                 .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-                                 .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-                                 .replace(/<[^>]+>/g, ' ')
-                                 .replace(/&nbsp;/g, ' ')
-                                 .replace(/&amp;/g, '&')
-                                 .replace(/\s+/g, ' ').trim();
-                node._text = cleanText;
-
-                // Preserve common inner structural classes (.full-start__buttons, .selector, span)
-                if (s.indexOf('full-start__buttons') !== -1 || s.indexOf('full-start-new__buttons') !== -1) {
-                    var btnCont = new LNode('div');
-                    btnCont._classes['full-start__buttons'] = true;
-                    btnCont._classes['full-start-new__buttons'] = true;
-                    btnCont._parent = node;
-                    node._children.push(btnCont);
-                }
-                var subSelectorRegex = /<(div|span|a)[^>]*class=["']([^"']*(?:selector|item|button|title|text)[^"']*)["'][^>]*>([\s\S]*?)<\/\1>/gi;
-                var m;
-                while ((m = subSelectorRegex.exec(s)) !== null) {
-                    var ch = new LNode(m[1]);
-                    m[2].split(/\s+/).forEach(function(c) { if (c) ch._classes[c] = true; });
-                    ch._text = m[3].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-                    ch._parent = node;
-                    node._children.push(ch);
-                }
-                return node;
+            function ensureEventStore(el) {
+                if (!el.__prismEv) el.__prismEv = {};
+                return el.__prismEv;
             }
 
             function syncCardButtons() {
                 if (!_renderButtons || !_currentCardKey || !window.NativeBridge) return;
                 var list = [];
-                var kids = _renderButtons._children || [];
+                var kids = _renderButtons.children || [];
                 for (var i = 0; i < kids.length; i++) {
                     var ch = kids[i];
-                    var label = ch.getTextDeep ? ch.getTextDeep() : '';
-                    if (!label) label = ch._attrs['data-title'] || ch._attrs.title || '';
-                    label = String(label || '').trim();
+                    if (ch.classList && ch.classList.contains('hide')) continue;
+                    var rawText = (ch.innerText || ch.textContent || '').replace(/\s+/g, ' ').trim();
+                    if (!rawText) rawText = ch.getAttribute('data-title') || ch.getAttribute('title') || '';
+                    var label = String(rawText || '').trim();
                     if (!label) continue;
-                    if (!ch._prismActionId) ch._prismActionId = nextId('act_');
-                    _actions[ch._prismActionId] = ch;
-                    list.push({ id: ch._prismActionId, title: label.slice(0, 36), subtitle: '' });
+                    if (!ch.__prismActionId) ch.__prismActionId = nextId('act_');
+                    _actions[ch.__prismActionId] = ch;
+                    list.push({ id: ch.__prismActionId, title: label.slice(0, 36), subtitle: '' });
                 }
                 NativeBridge.onCardActions(_currentCardKey, JSON.stringify(list));
             }
 
-            function makeCollection(nodes) {
-                var arr = nodes || [];
-                var col = arr.slice();
-                col.jquery = '3.7.1';
-                col._isJQuery = true;
-
-                function wrapOne(x) {
-                    if (!x) return null;
-                    if (x._isLNode) return x;
-                    if (x._isJQuery) return x[0] || null;
-                    if (typeof x === 'string') return parseHtmlFragment(x);
-                    return null;
-                }
-
-                col.find = function(sel) {
-                    var res = [];
-                    col.forEach(function(n) { if (n.findList) n.findList(sel, res); });
-                    return makeCollection(res);
-                };
-                col.children = function(sel) {
-                    var res = [];
-                    col.forEach(function(n) {
-                        (n._children || []).forEach(function(c) {
-                            if (!sel || (c.matchSelector && c.matchSelector(sel))) res.push(c);
-                        });
-                    });
-                    return makeCollection(res);
-                };
-                col.parent = function() {
-                    var res = [];
-                    col.forEach(function(n) { if (n._parent) res.push(n._parent); });
-                    return makeCollection(res);
-                };
-                col.closest = function(sel) {
-                    var res = [];
-                    col.forEach(function(n) {
-                        var cur = n;
-                        while (cur) {
-                            if (cur.matchSelector && cur.matchSelector(sel)) { res.push(cur); break; }
-                            cur = cur._parent;
-                        }
-                    });
-                    return makeCollection(res);
-                };
-                col.eq = function(idx) {
-                    return col[idx] ? makeCollection([col[idx]]) : makeCollection([]);
-                };
-                col.first = function() { return col.eq(0); };
-                col.last = function() { return col.length ? col.eq(col.length - 1) : makeCollection([]); };
-                col.each = function(fn) {
-                    for (var i = 0; i < col.length; i++) fn.call(col[i], i, col[i]);
-                    return col;
-                };
-                col.append = function(child) {
-                    var items = (child && child._isJQuery) ? child : [wrapOne(child)];
-                    col.forEach(function(p) {
-                        items.forEach(function(ch) {
-                            var cNode = wrapOne(ch);
-                            if (cNode && p._children) {
-                                cNode._parent = p;
-                                p._children.push(cNode);
-                            }
-                        });
-                        if (p === _renderButtons) syncCardButtons();
-                    });
-                    return col;
-                };
-                col.prepend = function(child) {
-                    var items = (child && child._isJQuery) ? child : [wrapOne(child)];
-                    col.forEach(function(p) {
-                        items.forEach(function(ch) {
-                            var cNode = wrapOne(ch);
-                            if (cNode && p._children) {
-                                cNode._parent = p;
-                                p._children.unshift(cNode);
-                            }
-                        });
-                        if (p === _renderButtons) syncCardButtons();
-                    });
-                    return col;
-                };
-                col.after = function(sibling) {
-                    var sNode = wrapOne(sibling);
-                    if (sNode && col[0] && col[0]._parent) {
-                        var siblings = col[0]._parent._children;
-                        var idx = siblings.indexOf(col[0]);
-                        sNode._parent = col[0]._parent;
-                        siblings.splice(idx + 1, 0, sNode);
-                        if (col[0]._parent === _renderButtons) syncCardButtons();
-                    }
-                    return col;
-                };
-                col.before = col.after;
-                col.prependTo = function(target) { $(target).prepend(col); return col; };
-                col.appendTo = function(target) { $(target).append(col); return col; };
-                col.remove = function() {
-                    col.forEach(function(n) {
-                        if (n._parent && n._parent._children) {
-                            var idx = n._parent._children.indexOf(n);
-                            if (idx !== -1) n._parent._children.splice(idx, 1);
-                            if (n._parent === _renderButtons) syncCardButtons();
-                        }
-                    });
-                    return col;
-                };
-                col.empty = function() {
-                    col.forEach(function(n) { n._children = []; n._text = ''; if (n === _renderButtons) syncCardButtons(); });
-                    return col;
-                };
-                col.text = function(val) {
-                    if (val === undefined) return col[0] ? col[0].getTextDeep() : '';
-                    col.forEach(function(n) { n._text = String(val); });
-                    return col;
-                };
-                col.html = function(val) {
-                    if (val === undefined) return col[0] ? col[0].getTextDeep() : '';
-                    var parsed = wrapOne(val);
-                    col.forEach(function(n) {
-                        n._children = parsed ? [parsed] : [];
-                        n._text = parsed ? parsed._text : String(val);
-                    });
-                    return col;
-                };
-                col.attr = function(k, v) {
-                    if (v === undefined) return col[0] ? col[0]._attrs[k] : undefined;
-                    col.forEach(function(n) { n._attrs[k] = v; });
-                    return col;
-                };
-                col.data = function(k, v) {
-                    if (v === undefined) return col[0] ? (col[0]._data[k] !== undefined ? col[0]._data[k] : col[0]._attrs['data-' + k]) : undefined;
-                    col.forEach(function(n) { n._data[k] = v; });
-                    return col;
-                };
-                col.addClass = function(cls) {
-                    String(cls || '').split(/\s+/).forEach(function(c) { if (c) col.forEach(function(n) { n._classes[c] = true; }); });
-                    return col;
-                };
-                col.removeClass = function(cls) {
-                    String(cls || '').split(/\s+/).forEach(function(c) { if (c) col.forEach(function(n) { delete n._classes[c]; }); });
-                    return col;
-                };
-                col.hasClass = function(cls) { return !!(col[0] && col[0]._classes[cls]); };
-                col.toggleClass = function(cls, state) {
-                    col.forEach(function(n) {
-                        var has = !!n._classes[cls];
-                        var next = state !== undefined ? !!state : !has;
-                        if (next) n._classes[cls] = true; else delete n._classes[cls];
-                    });
-                    return col;
-                };
-                col.show = function() { return col.removeClass('hide'); };
-                col.hide = function() { return col.addClass('hide'); };
-                col.css = function(k, v) {
-                    if (typeof k === 'string' && v === undefined) return col[0] ? col[0]._css[k] : '';
-                    col.forEach(function(n) { if (typeof k === 'object') Object.assign(n._css, k); else n._css[k] = v; });
-                    return col;
-                };
-                col.is = function(sel) { return !!(col[0] && col[0].matchSelector && col[0].matchSelector(sel)); };
-                col.on = function(evts, selOrFn, maybeFn) {
-                    var fn = typeof selOrFn === 'function' ? selOrFn : maybeFn;
-                    if (typeof fn !== 'function') return col;
-                    String(evts || '').split(/\s+/).forEach(function(ev) {
-                        if (!ev) return;
-                        col.forEach(function(n) {
-                            if (!n._events[ev]) n._events[ev] = [];
-                            n._events[ev].push(fn);
-                        });
-                    });
-                    return col;
-                };
-                col.off = function(evts) {
-                    if (!evts) { col.forEach(function(n) { n._events = {}; }); return col; }
-                    String(evts).split(/\s+/).forEach(function(ev) { col.forEach(function(n) { delete n._events[ev]; }); });
-                    return col;
-                };
-                col.trigger = function(ev, extra) {
-                    col.forEach(function(n) { if (n._emit) n._emit(ev, extra); });
-                    return col;
-                };
-                col.click = function(fn) { return fn ? col.on('click', fn) : col.trigger('click'); };
-                col.blur = function() { return col; };
-                col.focus = function() { return col.trigger('hover:focus'); };
-                col.scrollTop = function() { return 0; };
-                return col;
+            if (typeof MutationObserver !== 'undefined' && _renderButtons) {
+                new MutationObserver(function() { syncCardButtons(); }).observe(_renderButtons, {
+                    childList: true,
+                    subtree: true,
+                    attributes: true,
+                    attributeFilter: ['class', 'style']
+                });
             }
 
-            var _docRoot = new LNode('body');
+            function makeCollection(nodes) {
+                var arr = [];
+                (nodes || []).forEach(function(n) { if (n && arr.indexOf(n) === -1) arr.push(n); });
+                arr.jquery = '3.7.1';
+                arr._isJQuery = true;
+
+                function toNodes(x) {
+                    if (!x) return [];
+                    if (x._isJQuery) return x.slice();
+                    if (x.nodeType) return [x];
+                    if (typeof x === 'string') return parseHtmlFragment(x);
+                    if (Array.isArray(x)) {
+                        var out = [];
+                        x.forEach(function(it) { out = out.concat(toNodes(it)); });
+                        return out;
+                    }
+                    return [];
+                }
+
+                arr.find = function(sel) {
+                    var res = [];
+                    arr.forEach(function(n) {
+                        if (!n.querySelectorAll) return;
+                        try {
+                            var found = n.querySelectorAll(sel);
+                            for (var i = 0; i < found.length; i++) res.push(found[i]);
+                        } catch(e) {}
+                    });
+                    return makeCollection(res);
+                };
+                arr.children = function(sel) {
+                    var res = [];
+                    arr.forEach(function(n) {
+                        var ch = n.children || [];
+                        for (var i = 0; i < ch.length; i++) {
+                            if (!sel || (ch[i].matches && ch[i].matches(sel))) res.push(ch[i]);
+                        }
+                    });
+                    return makeCollection(res);
+                };
+                arr.parent = function() {
+                    var res = [];
+                    arr.forEach(function(n) { if (n.parentElement) res.push(n.parentElement); });
+                    return makeCollection(res);
+                };
+                arr.closest = function(sel) {
+                    var res = [];
+                    arr.forEach(function(n) {
+                        if (!n.closest) return;
+                        try { var c = n.closest(sel); if (c) res.push(c); } catch(e) {}
+                    });
+                    return makeCollection(res);
+                };
+                arr.eq = function(i) { return arr[i] ? makeCollection([arr[i]]) : makeCollection([]); };
+                arr.first = function() { return arr.eq(0); };
+                arr.last = function() { return arr.length ? arr.eq(arr.length - 1) : makeCollection([]); };
+                arr.each = function(fn) {
+                    for (var i = 0; i < arr.length; i++) {
+                        if (fn.call(arr[i], i, arr[i]) === false) break;
+                    }
+                    return arr;
+                };
+                arr.map = function(fn) {
+                    var out = [];
+                    for (var i = 0; i < arr.length; i++) {
+                        var v = fn.call(arr[i], i, arr[i]);
+                        if (v !== null && v !== undefined) out.push(v);
+                    }
+                    return makeCollection(out);
+                };
+                arr.filter = function(selOrFn) {
+                    var out = arr.filter ? Array.prototype.filter.call(arr, function(el, idx) {
+                        if (typeof selOrFn === 'function') return selOrFn.call(el, idx, el);
+                        if (typeof selOrFn === 'string' && el.matches) try { return el.matches(selOrFn); } catch(e) { return false; }
+                        return false;
+                    }) : [];
+                    return makeCollection(out);
+                };
+                arr.not = function(sel) {
+                    return makeCollection(Array.prototype.filter.call(arr, function(el) {
+                        if (typeof sel === 'string' && el.matches) try { return !el.matches(sel); } catch(e) {}
+                        return true;
+                    }));
+                };
+                arr.is = function(sel) {
+                    if (!arr[0]) return false;
+                    if (typeof sel === 'string' && arr[0].matches) try { return arr[0].matches(sel); } catch(e) {}
+                    return false;
+                };
+                arr.append = function() {
+                    var args = arguments;
+                    arr.forEach(function(p) {
+                        if (!p.appendChild) return;
+                        for (var a = 0; a < args.length; a++) {
+                            toNodes(args[a]).forEach(function(ch) { p.appendChild(ch); });
+                        }
+                    });
+                    return arr;
+                };
+                arr.prepend = function() {
+                    var args = arguments;
+                    arr.forEach(function(p) {
+                        if (!p.insertBefore) return;
+                        for (var a = args.length - 1; a >= 0; a--) {
+                            var list = toNodes(args[a]);
+                            for (var j = list.length - 1; j >= 0; j--) {
+                                p.insertBefore(list[j], p.firstChild);
+                            }
+                        }
+                    });
+                    return arr;
+                };
+                arr.after = function() {
+                    var args = arguments;
+                    arr.forEach(function(el) {
+                        if (!el.parentNode) return;
+                        for (var a = 0; a < args.length; a++) {
+                            toNodes(args[a]).forEach(function(sib) {
+                                el.parentNode.insertBefore(sib, el.nextSibling);
+                            });
+                        }
+                    });
+                    return arr;
+                };
+                arr.before = function() {
+                    var args = arguments;
+                    arr.forEach(function(el) {
+                        if (!el.parentNode) return;
+                        for (var a = 0; a < args.length; a++) {
+                            toNodes(args[a]).forEach(function(sib) {
+                                el.parentNode.insertBefore(sib, el);
+                            });
+                        }
+                    });
+                    return arr;
+                };
+                arr.prependTo = function(t) { $(t).prepend(arr); return arr; };
+                arr.appendTo = function(t) { $(t).append(arr); return arr; };
+                arr.remove = function() {
+                    arr.forEach(function(n) { if (n.parentNode) n.parentNode.removeChild(n); });
+                    return arr;
+                };
+                arr.empty = function() {
+                    arr.forEach(function(n) { n.innerHTML = ''; });
+                    return arr;
+                };
+                arr.text = function(val) {
+                    if (val === undefined) return arr[0] ? (arr[0].textContent || '') : '';
+                    arr.forEach(function(n) { n.textContent = String(val); });
+                    return arr;
+                };
+                arr.html = function(val) {
+                    if (val === undefined) return arr[0] ? (arr[0].innerHTML || '') : '';
+                    arr.forEach(function(n) {
+                        if (typeof val === 'string') n.innerHTML = val;
+                        else { n.innerHTML = ''; toNodes(val).forEach(function(c) { n.appendChild(c); }); }
+                    });
+                    return arr;
+                };
+                arr.val = function(v) {
+                    if (v === undefined) return arr[0] ? (arr[0].value || '') : '';
+                    arr.forEach(function(n) { n.value = v; });
+                    return arr;
+                };
+                arr.attr = function(k, v) {
+                    if (typeof k === 'object' && k) {
+                        Object.keys(k).forEach(function(key) { arr.attr(key, k[key]); });
+                        return arr;
+                    }
+                    if (v === undefined) return arr[0] && arr[0].getAttribute ? arr[0].getAttribute(k) : undefined;
+                    arr.forEach(function(n) { if (n.setAttribute) n.setAttribute(k, String(v)); });
+                    return arr;
+                };
+                arr.removeAttr = function(k) {
+                    arr.forEach(function(n) { if (n.removeAttribute) n.removeAttribute(k); });
+                    return arr;
+                };
+                arr.prop = function(k, v) {
+                    if (v === undefined) return arr[0] ? arr[0][k] : undefined;
+                    arr.forEach(function(n) { n[k] = v; });
+                    return arr;
+                };
+                arr.data = function(k, v) {
+                    if (v === undefined) {
+                        if (!arr[0]) return undefined;
+                        if (arr[0].__prismData && k in arr[0].__prismData) return arr[0].__prismData[k];
+                        return arr[0].dataset ? arr[0].dataset[k] : undefined;
+                    }
+                    arr.forEach(function(n) {
+                        if (!n.__prismData) n.__prismData = {};
+                        n.__prismData[k] = v;
+                    });
+                    return arr;
+                };
+                arr.addClass = function(cls) {
+                    String(cls || '').split(/\s+/).forEach(function(c) {
+                        if (c) arr.forEach(function(n) { if (n.classList) n.classList.add(c); });
+                    });
+                    return arr;
+                };
+                arr.removeClass = function(cls) {
+                    String(cls || '').split(/\s+/).forEach(function(c) {
+                        if (c) arr.forEach(function(n) { if (n.classList) n.classList.remove(c); });
+                    });
+                    return arr;
+                };
+                arr.hasClass = function(cls) { return !!(arr[0] && arr[0].classList && arr[0].classList.contains(cls)); };
+                arr.toggleClass = function(cls, state) {
+                    String(cls || '').split(/\s+/).forEach(function(c) {
+                        if (!c) return;
+                        arr.forEach(function(n) {
+                            if (n.classList) {
+                                if (state === undefined) n.classList.toggle(c);
+                                else n.classList.toggle(c, !!state);
+                            }
+                        });
+                    });
+                    return arr;
+                };
+                arr.show = function() { return arr.removeClass('hide'); };
+                arr.hide = function() { return arr.addClass('hide'); };
+                arr.css = function(k, v) {
+                    if (typeof k === 'string' && v === undefined) return arr[0] && arr[0].style ? arr[0].style[k] : '';
+                    arr.forEach(function(n) {
+                        if (!n.style) return;
+                        if (typeof k === 'object' && k) Object.keys(k).forEach(function(p) { n.style[p] = k[p]; });
+                        else n.style[k] = v;
+                    });
+                    return arr;
+                };
+                arr.on = function(evts, selOrFn, maybeFn) {
+                    var delSel = typeof selOrFn === 'string' ? selOrFn : null;
+                    var fn = typeof selOrFn === 'function' ? selOrFn : maybeFn;
+                    if (typeof fn !== 'function') return arr;
+                    String(evts || '').split(/\s+/).forEach(function(ev) {
+                        if (!ev) return;
+                        arr.forEach(function(n) {
+                            var store = ensureEventStore(n);
+                            if (!store[ev]) store[ev] = [];
+                            store[ev].push({ fn: fn, sel: delSel });
+                        });
+                    });
+                    return arr;
+                };
+                arr.one = function(evts, fn) {
+                    var wrapped = function(e, extra) {
+                        $(this).off(evts);
+                        return fn.call(this, e, extra);
+                    };
+                    return arr.on(evts, wrapped);
+                };
+                arr.off = function(evts) {
+                    if (!evts) { arr.forEach(function(n) { n.__prismEv = {}; }); return arr; }
+                    String(evts).split(/\s+/).forEach(function(ev) {
+                        arr.forEach(function(n) { if (n.__prismEv) delete n.__prismEv[ev]; });
+                    });
+                    return arr;
+                };
+                arr.trigger = function(ev, extra) {
+                    arr.forEach(function(n) {
+                        var store = n.__prismEv || {};
+                        var handlers = (store[ev] || []).slice();
+                        handlers.forEach(function(h) {
+                            try {
+                                h.fn.call(n, { type: ev, target: n, currentTarget: n, preventDefault: noop, stopPropagation: noop }, extra);
+                            } catch(e) {
+                                if (window.NativeBridge) NativeBridge.onLog('Handler(' + ev + '): ' + (e && e.message ? e.message : e));
+                            }
+                        });
+                    });
+                    return arr;
+                };
+                arr.click = function(fn) { return fn ? arr.on('click', fn) : arr.trigger('click'); };
+                arr.focus = function() { return arr.trigger('hover:focus'); };
+                arr.blur = noop;
+                arr.scrollTop = function() { return 0; };
+                arr.width = function() { return 360; };
+                arr.height = function() { return 640; };
+                return arr;
+            }
+
             function $(arg, ctx) {
                 if (!arg) return makeCollection([]);
                 if (arg._isJQuery) return arg;
-                if (arg._isLNode) return makeCollection([arg]);
+                if (arg.nodeType || arg === window || arg === document) return makeCollection([arg]);
                 if (typeof arg === 'function') { setTimeout(arg, 0); return makeCollection([]); }
                 if (typeof arg === 'string') {
                     var s = arg.trim();
-                    if (s.charAt(0) === '<') return makeCollection([parseHtmlFragment(s)]);
-                    var scopeNode = ctx ? $(ctx)[0] : _docRoot;
-                    if (!scopeNode) return makeCollection([]);
-                    return makeCollection(scopeNode.findList(s));
+                    if (s.charAt(0) === '<') return makeCollection(parseHtmlFragment(s));
+                    var scopeEl = ctx ? ($(ctx)[0] || document) : document;
+                    try {
+                        var nl = scopeEl.querySelectorAll(s);
+                        var list = [];
+                        for (var i = 0; i < nl.length; i++) list.push(nl[i]);
+                        return makeCollection(list);
+                    } catch(e) { return makeCollection([]); }
                 }
-                if (Array.isArray(arg)) return makeCollection(arg);
-                return makeCollection([new LNode('div')]);
+                if (arg.length !== undefined && typeof arg !== 'string') {
+                    var res = [];
+                    for (var j = 0; j < arg.length; j++) if (arg[j]) res.push(arg[j]);
+                    return makeCollection(res);
+                }
+                return makeCollection([]);
             }
 
             $.extend = function() {
@@ -673,7 +748,7 @@ class PluginBridge(
                     var src = arguments[i];
                     if (!src) continue;
                     Object.keys(src).forEach(function(k) {
-                        if (deep && src[k] && typeof src[k] === 'object' && !Array.isArray(src[k])) {
+                        if (deep && src[k] && typeof src[k] === 'object' && !Array.isArray(src[k]) && !src[k].nodeType) {
                             target[k] = $.extend(true, target[k] || {}, src[k]);
                         } else {
                             target[k] = src[k];
@@ -684,15 +759,16 @@ class PluginBridge(
             };
             $.each = function(obj, fn) {
                 if (!obj) return obj;
-                if (Array.isArray(obj)) {
+                if (Array.isArray(obj) || obj._isJQuery) {
                     for (var i = 0; i < obj.length; i++) if (fn.call(obj[i], i, obj[i]) === false) break;
                 } else {
-                    var keys = Object.keys(obj);
-                    for (var j = 0; j < keys.length; j++) if (fn.call(obj[keys[j]], keys[j], obj[keys[j]]) === false) break;
+                    Object.keys(obj).forEach(function(k) { fn.call(obj[k], k, obj[k]); });
                 }
                 return obj;
             };
             $.isArray = Array.isArray;
+            $.isFunction = function(x) { return typeof x === 'function'; };
+            $.trim = function(s) { return String(s || '').trim(); };
 
             function asyncHttp(url, method, headers, body, onSuccess, onError) {
                 var reqId = nextId('http_');
@@ -733,7 +809,7 @@ class PluginBridge(
                         if (o.dataType === 'json' || (o.url && o.url.indexOf('.json') !== -1)) {
                             try { parsed = JSON.parse(txt); } catch(e) {}
                         } else {
-                            try { if (txt.trim().charAt(0) === '{' || txt.trim().charAt(0) === '[') parsed = JSON.parse(txt); } catch(e) {}
+                            try { var tr = txt.trim(); if (tr.charAt(0) === '{' || tr.charAt(0) === '[') parsed = JSON.parse(txt); } catch(e) {}
                         }
                         if (o.success) o.success(parsed);
                         if (d._d) d._d(parsed);
@@ -765,7 +841,6 @@ class PluginBridge(
             window.$ = $;
             window.jQuery = $;
 
-            // Route fetch() through native OkHttp to avoid CORS errors for plugins
             window.fetch = function(input, init) {
                 var url = typeof input === 'string' ? input : (input && input.url ? input.url : '');
                 var opts = init || {};
@@ -779,14 +854,11 @@ class PluginBridge(
                                 json: function() { return Promise.resolve(JSON.parse(txt)); }
                             });
                         },
-                        function(err) {
-                            reject(new Error('HTTP ' + (err && err.status ? err.status : 0)));
-                        }
+                        function(err) { reject(new Error('HTTP ' + (err && err.status ? err.status : 0))); }
                     );
                 });
             };
 
-            // Route XMLHttpRequest through native OkHttp
             function NativeXHR() {
                 this._headers = {};
                 this.readyState = 0;
@@ -795,7 +867,7 @@ class PluginBridge(
             }
             NativeXHR.prototype.open = function(method, url) { this._method = method; this._url = url; this.readyState = 1; };
             NativeXHR.prototype.setRequestHeader = function(k, v) { this._headers[k] = v; };
-            NativeXHR.prototype.abort = function() {};
+            NativeXHR.prototype.abort = noop;
             NativeXHR.prototype.send = function(body) {
                 var self = this;
                 asyncHttp(self._url, self._method || 'GET', self._headers, body || '',
@@ -813,8 +885,6 @@ class PluginBridge(
             };
             window.XMLHttpRequest = NativeXHR;
 
-            // Core Lampa Event Listener
-            var _listeners = {};
             function makeEmitter() {
                 var map = {};
                 return {
@@ -823,16 +893,15 @@ class PluginBridge(
                     send: function(ev, data) {
                         (map[ev] || []).forEach(function(fn) {
                             try { fn(data); }
-                            catch(e) { if (window.NativeBridge) NativeBridge.onLog('Listener(' + ev + ') error: ' + (e && e.message ? e.message : e)); }
+                            catch(e) { if (window.NativeBridge) NativeBridge.onLog('Listener(' + ev + '): ' + (e && e.message ? e.message : e)); }
                         });
                     }
                 };
             }
             var appListener = makeEmitter();
-
-            // Storage backed by Android SharedPreferences
             var storageListener = makeEmitter();
-            var Storage = {
+
+            var Storage = makeSafeProxy({
                 listener: storageListener,
                 get: function(key, fallback) {
                     var raw = _storageCache[key];
@@ -853,8 +922,16 @@ class PluginBridge(
                     arr.push(val);
                     Storage.set(key, arr);
                 },
+                cache: function(key, max, empty) {
+                    var data = Storage.get(key, empty || {});
+                    if (data && typeof data === 'object' && !Array.isArray(data)) {
+                        var keys = Object.keys(data);
+                        if (max && keys.length > max) delete data[keys[0]];
+                    }
+                    return data || (empty || {});
+                },
                 remove: function(key) { delete _storageCache[key]; if (window.NativeBridge) NativeBridge.removeStorage(String(key)); }
-            };
+            });
 
             function Reguest() { this._queue = []; }
             Reguest.prototype.silent = function(url, ok, err, params, headers) {
@@ -874,7 +951,7 @@ class PluginBridge(
             };
             Reguest.prototype.native = function(url, ok, err, params, headers) { this.silent(url, ok, err, params, headers); };
             Reguest.prototype.timeout = function() { return this; };
-            Reguest.prototype.clear = function() {};
+            Reguest.prototype.clear = noop;
 
             var Templates = {
                 online_folder: '<div class="online-prestige selector"><div class="online-prestige__body"></div></div>',
@@ -911,7 +988,7 @@ class PluginBridge(
                 var item = m.items[idx];
                 if (m.onSelect && item !== undefined) {
                     try { m.onSelect(item, idx); }
-                    catch(e) { if (window.NativeBridge) NativeBridge.onLog('Select error: ' + (e && e.message ? e.message : e)); }
+                    catch(e) { if (window.NativeBridge) NativeBridge.onLog('Select: ' + (e && e.message ? e.message : e)); }
                 }
             };
             window.__prismModalClose = function(modalId) {
@@ -922,123 +999,189 @@ class PluginBridge(
                 }
             };
 
-            window.Lampa = {
-                Manifest: { app_version: '1.2.0', app_digital: 300, css_version: '3.0.0', plugins: [] },
+            function runCode(label, code) {
+                try { (0, eval)(code); }
+                catch(e) {
+                    if (window.NativeBridge) NativeBridge.onLog('Ошибка [' + label + ']: ' + (e && e.message ? e.message : e));
+                }
+            }
+
+            window.__prismRunPlugin = function(url, code) {
+                runCode(url, code);
+            };
+
+            window.__prismFinishBoot = function() {
+                window.appready = true;
+                appListener.send('app', { type: 'ready' });
+            };
+
+            window.Lampa = makeSafeProxy({
+                Manifest: makeSafeProxy({
+                    app_version: '3.0.0',
+                    app_digital: 300,
+                    css_version: '3.0.0',
+                    cub_domain: 'cub.best',
+                    cub_site: 'cub.best',
+                    plugins: []
+                }),
                 Listener: appListener,
                 Storage: Storage,
                 Reguest: Reguest,
-                Network: {
+                Network: makeSafeProxy({
                     silent: function(url, ok, err) { new Reguest().silent(url, ok, err); },
                     native: function(url, ok, err) { new Reguest().native(url, ok, err); }
-                },
-                Platform: {
+                }),
+                Platform: makeSafeProxy({
                     is: function(p) { return p === 'android'; },
+                    get: function() { return 'android'; },
+                    screen: function() { return 'mobile'; },
+                    version: function() { return '1.2.1'; },
                     tv: function() { return false; },
                     desktop: function() { return false; },
                     mouse: function() { return false; }
-                },
-                Lang: {
+                }),
+                Lang: makeSafeProxy({
                     translate: function(k) { return k; },
-                    add: function() {}
-                },
-                Template: {
+                    add: noop
+                }),
+                Template: makeSafeProxy({
                     add: function(name, html) { Templates[name] = html; },
-                    get: function(name, vars, raw) {
+                    get: function(name, vars, likeHtml) {
                         var h = Templates[name] || '<div class="selector"></div>';
-                        return raw ? h : $(h);
-                    }
-                },
-                Component: {
+                        return likeHtml ? h : $(h);
+                    },
+                    js: function(name) {
+                        var h = Templates[name] || '<div class="selector"></div>';
+                        return $(h)[0];
+                    },
+                    all: function() { return Templates; }
+                }),
+                Component: makeSafeProxy({
                     add: function(name, creator) { Components[name] = creator; },
                     get: function(name) { return Components[name]; }
-                },
-                Activity: {
+                }),
+                Activity: makeSafeProxy({
                     listener: makeEmitter(),
-                    active: function() { return ActiveActivityObj || { component: 'full', card: {}, activity: { render: function() { return $(); } } }; },
+                    active: function() {
+                        return ActiveActivityObj || {
+                            component: 'full',
+                            card: {},
+                            activity: { render: function() { return $(_fullRoot); } }
+                        };
+                    },
+                    render: function() { return $(_fullRoot); },
                     push: function(obj) {
                         ActiveActivityObj = obj;
                         var Creator = Components[obj && obj.component];
                         if (!Creator) {
-                            if (window.NativeBridge) NativeBridge.onNotify('Открыт плагин: ' + (obj && obj.title ? obj.title : 'компонент'));
+                            if (window.NativeBridge) NativeBridge.onNotify('Открыт компонент: ' + ((obj && obj.title) || 'плагин'));
                             return;
                         }
                         try {
                             var comp = new Creator(obj);
-                            var captured = [];
-                            var rootNode = new LNode('div');
-                            var fakeActivity = {
-                                render: function() { return $(rootNode); },
-                                loader: function() {},
-                                empty: function() {},
-                                toggle: function() {},
+                            var containerEl = document.createElement('div');
+                            var fakeActivity = makeSafeProxy({
+                                render: function() { return $(containerEl); },
+                                loader: noop,
+                                empty: noop,
+                                toggle: noop,
                                 listener: makeEmitter()
-                            };
+                            });
                             comp.activity = comp.activity || fakeActivity;
                             if (comp.create) {
                                 var created = comp.create();
-                                if (created) $(rootNode).append(created);
+                                if (created) $(containerEl).append(created);
                             }
                             if (comp.start) comp.start();
-                            // Collect any selector nodes added asynchronously after 450ms
                             setTimeout(function() {
-                                var selectors = $(rootNode).find('.selector');
+                                var selectors = $(containerEl).find('.selector');
                                 if (!selectors.length && comp.render) selectors = $(comp.render()).find('.selector');
                                 var items = [];
                                 selectors.each(function(i, el) {
-                                    var t = $(el).text().trim();
+                                    var t = $(el).text().replace(/\s+/g, ' ').trim();
                                     if (t) items.push({ title: t, _node: el });
                                 });
                                 if (items.length) {
                                     presentModalList(obj.title || 'Выбор', items, function(chosen) {
-                                        if (chosen._node && chosen._node._emit) {
-                                            chosen._node._emit('hover:enter');
-                                            chosen._node._emit('click');
-                                        }
+                                        if (chosen._node) $(chosen._node).trigger('hover:enter').trigger('click');
                                     }, function() { if (comp.destroy) comp.destroy(); });
                                 }
-                            }, 550);
+                            }, 600);
                         } catch(e) {
-                            if (window.NativeBridge) NativeBridge.onLog('Activity(' + (obj && obj.component) + ') error: ' + (e && e.message ? e.message : e));
+                            if (window.NativeBridge) NativeBridge.onLog('Activity(' + (obj && obj.component) + '): ' + (e && e.message ? e.message : e));
                         }
                     },
-                    back: function() {},
+                    back: noop,
+                    backward: noop,
                     replace: function(o) { window.Lampa.Activity.push(o); }
-                },
-                Select: {
+                }),
+                Select: makeSafeProxy({
                     show: function(params) {
                         var p = params || {};
                         presentModalList(p.title || 'Выбор', p.items || [], p.onSelect, p.onBack || p.onCancel);
                     },
-                    close: function() {}
-                },
-                Modal: {
+                    close: noop
+                }),
+                Modal: makeSafeProxy({
                     open: function(params) {
                         var p = params || {};
-                        var htmlText = p.html ? $(p.html).text().trim() : '';
+                        var htmlText = p.html ? $(p.html).text().replace(/\s+/g, ' ').trim() : '';
                         var selectors = p.html ? $(p.html).find('.selector') : [];
                         var items = [];
                         if (selectors && selectors.each) {
                             selectors.each(function(i, el) {
-                                var t = $(el).text().trim();
+                                var t = $(el).text().replace(/\s+/g, ' ').trim();
                                 if (t) items.push({ title: t, _node: el });
                             });
                         }
                         var modalId = nextId('modal_');
                         var serialized = items.map(function(it, i) { return { index: i, title: it.title, subtitle: '', selected: false, separator: false }; });
-                        _modals[modalId] = { items: items, onSelect: function(ch) { if (ch._node && ch._node._emit) { ch._node._emit('hover:enter'); ch._node._emit('click'); } }, onClose: p.onBack };
+                        _modals[modalId] = {
+                            items: items,
+                            onSelect: function(ch) { if (ch._node) $(ch._node).trigger('hover:enter').trigger('click'); },
+                            onClose: p.onBack
+                        };
                         if (window.NativeBridge) {
                             NativeBridge.onShowModal(modalId, String(p.title || 'Плагин'), JSON.stringify(serialized), htmlText);
                         }
                     },
-                    close: function() {},
-                    update: function() {}
-                },
-                SettingsApi: { addComponent: function(){}, addParam: function(){}, removeParam: function(){} },
-                Controller: { add: function(){}, toggle: function(){}, collectionSet: function(){}, collectionFocus: function(){}, enabled: function(){ return {}; } },
-                Noty: {
+                    close: noop,
+                    update: noop
+                }),
+                Settings: makeSafeProxy({ listener: makeEmitter(), main: noop }),
+                SettingsApi: makeSafeProxy({ addComponent: noop, addParam: noop, removeParam: noop }),
+                Params: makeSafeProxy({ listener: makeEmitter(), values: {}, select: noop, trigger: noop }),
+                Controller: makeSafeProxy({
+                    add: noop, toggle: noop, collectionSet: noop, collectionAppend: noop,
+                    collectionFocus: noop, own: noop, clear: noop, enabled: function(){ return {}; }
+                }),
+                Account: makeSafeProxy({
+                    logged: function() { return false; },
+                    hasPremium: function() { return 0; },
+                    showCubPremium: noop,
+                    Api: makeSafeProxy({ plugins: function(ok) { if (ok) ok([]); } })
+                }),
+                Plugins: makeSafeProxy({
+                    get: function() { return []; },
+                    save: noop, remove: noop, add: noop
+                }),
+                TMDB: makeSafeProxy({
+                    api: function(u) { return 'https://api.themoviedb.org/3/' + (u || ''); },
+                    key: function() { return ''; },
+                    image: function(u) { return 'https://image.tmdb.org/t/p/' + (u || ''); }
+                }),
+                Api: makeSafeProxy({
+                    img: function(src, size) {
+                        if (!src) return '';
+                        if (String(src).indexOf('http') === 0) return src;
+                        return 'https://image.tmdb.org/t/p/' + (size || 'w300') + src;
+                    },
+                    sources: {}
+                }),
+                Noty: makeSafeProxy({
                     show: function(msg) { if (window.NativeBridge) NativeBridge.onNotify(String(msg || '')); }
-                },
-                Player: {
+                }),
+                Player: makeSafeProxy({
                     listener: makeEmitter(),
                     playlist: function(list) {
                         if (Array.isArray(list)) {
@@ -1060,43 +1203,78 @@ class PluginBridge(
                             NativeBridge.onPlay(String(title), String(url), JSON.stringify(_playlist));
                         }
                     },
-                    callback: function() {},
-                    closed: function() {}
-                },
-                Utils: {
+                    iptv: noop, runas: noop, callback: noop, closed: noop, close: noop, programReady: noop
+                }),
+                Base64: makeSafeProxy({
+                    encode: function(s) {
+                        try { return btoa(unescape(encodeURIComponent(String(s || '')))); } catch(e) { return ''; }
+                    },
+                    decode: function(s) {
+                        try { return decodeURIComponent(escape(atob(String(s || '')))); } catch(e) { return ''; }
+                    }
+                }),
+                Utils: makeSafeProxy({
                     time: function() { return Date.now(); },
-                    hash: function(s) { var h=0; for(var i=0;i<s.length;i++){ h=((h<<5)-h)+s.charCodeAt(i); h|=0; } return Math.abs(h).toString(36); },
+                    hash: function(s) { s = String(s || ''); var h = 0; for(var i=0;i<s.length;i++){ h=((h<<5)-h)+s.charCodeAt(i); h|=0; } return Math.abs(h).toString(36); },
                     capitalizeFirstLetter: function(s) { s = String(s || ''); return s ? s.charAt(0).toUpperCase() + s.slice(1) : ''; },
                     secondsToTime: function(sec) { sec = Math.floor(sec || 0); var m = Math.floor(sec / 60), s = sec % 60; return m + ':' + (s < 10 ? '0' : '') + s; },
-                    copyTextToClipboard: function() {},
-                    uid: function() { return 'prism_' + Math.random().toString(36).slice(2, 10); }
-                },
-                Arrays: {
+                    parseTime: function() { return { full: '', time: '00:00' }; },
+                    bigNumberToShort: function(n) { return String(n || 0); },
+                    protocol: function() { return 'https://'; },
+                    isPWA: function() { return false; },
+                    dcma: function() { return false; },
+                    copyTextToClipboard: noop,
+                    uid: function() { return 'prism_' + Math.random().toString(36).slice(2, 10); },
+                    putScript: function(urls, ok, err) {
+                        var list = Array.isArray(urls) ? urls : [urls];
+                        var done = 0;
+                        if (!list.length) { if (ok) ok(); return; }
+                        list.forEach(function(u) {
+                            asyncHttp(u, 'GET', {}, '',
+                                function(txt) { runCode(u, txt); if (++done === list.length && ok) ok(); },
+                                function() { if (++done === list.length) { if (err) err(); else if (ok) ok(); } }
+                            );
+                        });
+                    },
+                    putScriptAsync: function(urls) {
+                        return new Promise(function(resolve) {
+                            window.Lampa.Utils.putScript(urls, resolve, resolve);
+                        });
+                    }
+                }),
+                Arrays: makeSafeProxy({
                     clone: function(o) { return JSON.parse(JSON.stringify(o || {})); },
-                    extend: $.extend
-                },
-                Loading: { start: function(){}, stop: function(){} },
-                Keypad: { listener: makeEmitter() },
-                Bell: { push: function(){} }
-            };
+                    extend: $.extend,
+                    getKeys: Object.keys,
+                    insert: function(arr, idx, val) { if (Array.isArray(arr)) arr.splice(idx, 0, val); return arr; },
+                    remove: function(arr, item) { if (Array.isArray(arr)) { var i = arr.indexOf(item); if (i !== -1) arr.splice(i, 1); } return arr; }
+                }),
+                Loading: makeSafeProxy({ start: noop, stop: noop }),
+                Keypad: makeSafeProxy({ listener: makeEmitter() }),
+                Bell: makeSafeProxy({ push: noop }),
+                Layer: makeSafeProxy({ update: noop, visible: noop }),
+                Background: makeSafeProxy({ change: noop, immediately: noop }),
+                ContentRows: makeSafeProxy({ add: noop }),
+                ParentalControl: makeSafeProxy({ query: function(ok) { if (ok) ok(); } }),
+                PlayerIPTV: makeSafeProxy({ redrawChannel: noop }),
+                DB: function() { return makeSafeProxy({ openDatabase: noop, get: function(){ return Promise.resolve(null); }, set: function(){ return Promise.resolve(); } }); },
+                Input: makeSafeProxy({ edit: noop }),
+                Empty: function() { return makeSafeProxy({ render: function(){ return $('<div></div>'); } }); },
+                Endless: function() { return makeSafeProxy({ render: function(){ return $('<div></div>'); }, clear: noop }); },
+                Explorer: function() { return makeSafeProxy({ render: function(){ return $('<div></div>'); }, clear: noop, appendFiles: noop, appendHead: noop }); },
+                Status: function() { return makeSafeProxy({ append: noop, render: function(){ return $('<div></div>'); } }); },
+                InteractionCategory: function() { return makeSafeProxy({ create: noop, render: function(){ return $('<div></div>'); } }); },
+                InteractionMain: function() { return makeSafeProxy({ create: noop, render: function(){ return $('<div></div>'); } }); }
+            });
 
             window.__prismDispatchFull = function(card) {
                 _currentCardKey = (card.method || 'movie') + '_' + card.id;
-                var root = new LNode('div');
-                root._classes['full-start'] = true;
-                var btnRow = new LNode('div');
-                btnRow._classes['full-start__buttons'] = true;
-                btnRow._classes['full-start-new__buttons'] = true;
-                btnRow._classes['full-start__buttons-scroll'] = true;
-                btnRow._parent = root;
-                root._children.push(btnRow);
-                _renderButtons = btnRow;
-
-                var fakeAct = {
-                    render: function() { return $(root); },
+                if (_renderButtons) _renderButtons.innerHTML = '';
+                var fakeAct = makeSafeProxy({
+                    render: function() { return $(_fullRoot); },
                     card: card,
                     movie: card
-                };
+                });
                 ActiveActivityObj = { component: 'full', card: card, movie: card, activity: fakeAct };
                 var payload = { type: 'complite', data: { movie: card }, object: { movie: card, card: card, activity: fakeAct } };
                 Lampa.Listener.send('full', payload);
@@ -1107,24 +1285,12 @@ class PluginBridge(
             window.__prismTriggerAction = function(actionId) {
                 var node = _actions[actionId];
                 if (!node) return;
-                if (node._emit) {
-                    node._emit('hover:enter');
-                    node._emit('click');
-                }
+                $(node).trigger('hover:enter').trigger('click');
+                try { node.dispatchEvent(new Event('click', { bubbles: true })); } catch(e) {}
             };
         })();
         """.trimIndent()
     }
-
-    private fun escapeJsString(input: String): String =
-        input
-            .replace("\\", "\\\\")
-            .replace("\"", "\\\"")
-            .replace("'", "\\'")
-            .replace("\n", "\\n")
-            .replace("\r", "\\r")
-            .replace("\t", "\\t")
-            .replace("</", "<\\/")
 
     inner class NativeJsBridge {
         @JavascriptInterface
@@ -1174,8 +1340,9 @@ class PluginBridge(
         @JavascriptInterface
         fun httpRequest(reqId: String, url: String, method: String, headersJson: String, body: String) {
             if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                val safeReqId = JSONObject.quote(reqId)
                 mainHandler.post {
-                    evalJs("window.__prismHttpResolve && window.__prismHttpResolve('${escapeJsString(reqId)}', 400, '');")
+                    evalJs("window.__prismHttpResolve && window.__prismHttpResolve($safeReqId, 400, '');")
                 }
                 return
             }
@@ -1197,18 +1364,18 @@ class PluginBridge(
                     } else {
                         reqBuilder.get()
                     }
-                    httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                    pluginHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
                         resp.code to (resp.body?.string().orEmpty())
                     }
                 }.getOrElse { ex ->
-                    appendLog("HTTP ошибка ($url): ${ex.localizedMessage}")
+                    appendLog("HTTP ($url): ${ex.localizedMessage}")
                     0 to ""
                 }
 
-                val safeReqId = escapeJsString(reqId)
-                val safeText = escapeJsString(respBody)
+                val safeReqId = JSONObject.quote(reqId)
+                val safeText = JSONObject.quote(respBody)
                 mainHandler.post {
-                    evalJs("window.__prismHttpResolve && window.__prismHttpResolve('$safeReqId', $code, '$safeText');")
+                    evalJs("window.__prismHttpResolve && window.__prismHttpResolve($safeReqId, $code, $safeText);")
                 }
             }
         }

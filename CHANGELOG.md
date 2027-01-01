@@ -2,6 +2,19 @@
 
 All notable changes in **Prism** (formerly *Lampa Native*) are documented here and automatically rendered inside the app update dialog and GitHub Releases.
 
+## [v1.2.1]
+### English
+- **Instant Movie/Series Loading:** Fixed a regression in `v1.2.0` where opening a movie or series waited on external rating/CUB background requests (which hung for up to 25s when `rating.kinopoisk.ru` is blocked in regions like Ukraine). Cards now render immediately once TMDB data arrives, while reactions, comments, and external ratings load silently in the background with short 2.5s timeouts and automatic backoff.
+- **Rebuilt Hybrid JS Plugin Runtime:** Switched `PluginBridge` from custom pseudo-DOM objects to real Chromium WebView DOM + `MutationObserver`, safe post-load evaluation (`JSONObject.quote` eliminating `SyntaxError` on `//` trailing comments and `</script>` strings), Chrome Mobile User-Agent headers, and 40+ `Lampa.*` APIs (`Storage.cache`, `Template.js`, `Utils.putScript`, `Base64`, `Arrays`, `Account`, `TMDB`, plus `Proxy` fallbacks).
+
+### Українська
+- **Миттєве відкриття фільмів і серіалів:** Виправлено затримку на екрані «Загрузка» з `v1.2.0` — тепер картка не чекає відповіді зовнішніх рейтингів (`rating.kinopoisk.ru`, який блокується без VPN в Україні) та коментарів CUB, а відкривається одразу після TMDB. Фонові рейтинги обмежені таймаутом 2.5 с з автоматичним захистом від повторних зависань.
+- **Перероблено JS-рантайм плагінів:** Переведено рушій на реальний DOM WebView + `MutationObserver`, безпечне виконання скриптів після завантаження сторінки (виправлено синтаксичні помилки в мініфікованих плагінах) та додано понад 40 методів `Lampa.*` із захисним `Proxy`.
+
+### Русский
+- **Мгновенное открытие фильмов и сериалов:** Исправлено зависание на экране «Загрузка» из `v1.2.0` — карточка больше не ждёт завершения запросов к `rating.kinopoisk.ru` (который таймаутится по 25 секунд при блокировке, например, в Украине) и реакциям CUB, а открывается сразу после ответа TMDB. Для внешних рейтингов поставлен таймаут 2.5 сек и автоматический предохранитель.
+- **Переделан JS-рантайм плагинов:** Движок переведён на реальный DOM WebView + `MutationObserver`, безопасное выполнение скриптов после `onPageFinished` (устранены `SyntaxError` из-за комментариев в конце минифицированных скриптов и тегов `</script>`), добавлены мобильный User-Agent и 40+ API `Lampa.*` с `Proxy`-подстраховкой от падений.
+
 ## [v1.2.0]
 ### English
 - **Hybrid JS Extensions & Plugins Runtime:** Upgraded the embedded plugin engine (`PluginBridge`) with a jQuery-compatible DOM shim, CORS-bypassing OkHttp network proxy, persistent `Lampa.Storage`, and `Lampa.Select` / `Lampa.Modal` / `Lampa.Activity` / `Lampa.Player.playlist` integration — Lampa plugins now add working action buttons on movie pages, open native selection bottom sheets, and launch streams with playlists.

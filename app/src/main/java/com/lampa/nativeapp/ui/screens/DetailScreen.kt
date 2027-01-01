@@ -150,36 +150,46 @@ fun DetailScreen(
     LaunchedEffect(mediaType, id) {
         loading = true
         extRatings = null
-        try {
-            coroutineScope {
-                val dDeferred = async { container.tmdbApi.loadMediaDetail(id, mediaType) }
-                val rDeferred = async { container.cubApi.loadReactions(mediaType, id) }
-                val cDeferred = async { container.cubApi.loadComments(mediaType, id) }
-
-                val loaded = dDeferred.await()
-                detail = loaded
-                reactions = rDeferred.await()
-                comments = cDeferred.await()
-                if (loaded != null) {
-                    episodes = loaded.episodes
-                    selectedSeason = loaded.seasons.firstOrNull()?.seasonNumber ?: 1
-                    container.repository.updateTimetableFromDetail(loaded)
-                    container.pluginBridge.dispatchCardOpened(loaded.item)
-                    launch {
-                        extRatings = container.ratingsApi.fetchRatings(
-                            cardId = id,
-                            mediaType = mediaType,
-                            imdbId = loaded.item.imdbId,
-                            initialImdbRating = loaded.item.imdbRating,
-                            initialKpRating = loaded.item.kpRating
-                        )
-                    }
-                }
-            }
+        reactions = emptyList()
+        comments = emptyList()
+        val loaded = try {
+            container.tmdbApi.loadMediaDetail(id, mediaType)
         } catch (_: Exception) {
-            detail = null
-        } finally {
-            loading = false
+            null
+        }
+        detail = loaded
+        if (loaded != null) {
+            episodes = loaded.episodes
+            selectedSeason = loaded.seasons.firstOrNull()?.seasonNumber ?: 1
+        }
+        loading = false
+
+        if (loaded != null) {
+            launch {
+                reactions = runCatching { container.cubApi.loadReactions(mediaType, id) }
+                    .getOrDefault(emptyList())
+            }
+            launch {
+                comments = runCatching { container.cubApi.loadComments(mediaType, id) }
+                    .getOrDefault(emptyList())
+            }
+            launch {
+                runCatching { container.repository.updateTimetableFromDetail(loaded) }
+            }
+            launch {
+                container.pluginBridge.dispatchCardOpened(loaded.item)
+            }
+            launch {
+                extRatings = runCatching {
+                    container.ratingsApi.fetchRatings(
+                        cardId = id,
+                        mediaType = mediaType,
+                        imdbId = loaded.item.imdbId,
+                        initialImdbRating = loaded.item.imdbRating,
+                        initialKpRating = loaded.item.kpRating
+                    )
+                }.getOrNull()
+            }
         }
     }
 

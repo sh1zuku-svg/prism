@@ -11,6 +11,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 @Immutable
 data class ExternalRatings(
@@ -21,10 +22,19 @@ data class ExternalRatings(
 )
 
 class RatingsApi(
-    private val httpClient: OkHttpClient,
+    httpClient: OkHttpClient,
     private val json: Json
 ) {
+    private val fastClient: OkHttpClient = httpClient.newBuilder()
+        .connectTimeout(2000, TimeUnit.MILLISECONDS)
+        .readTimeout(2500, TimeUnit.MILLISECONDS)
+        .callTimeout(3500, TimeUnit.MILLISECONDS)
+        .build()
+
     private val cache = ConcurrentHashMap<String, ExternalRatings>()
+
+    @Volatile
+    private var kpBlockedUntilMs: Long = 0L
 
     suspend fun fetchRatings(
         cardId: Int,
@@ -44,6 +54,14 @@ class RatingsApi(
                 imdbRating = cleanInitialImdb,
                 imdbId = imdbId
             ).also { cache[cacheKey] = it }
+        }
+
+        if (System.currentTimeMillis() < kpBlockedUntilMs) {
+            return@withContext ExternalRatings(
+                kpRating = cleanInitialKp,
+                imdbRating = cleanInitialImdb,
+                imdbId = imdbId
+            )
         }
 
         val statement = when {
@@ -84,7 +102,7 @@ class RatingsApi(
         var kpRating = cleanInitialKp
         var imdbRating = cleanInitialImdb
 
-        if (!foundKpId.isNullOrBlank()) {
+        if (!foundKpId.isNullOrBlank() && System.currentTimeMillis() >= kpBlockedUntilMs) {
             runCatching {
                 val xml = executeGet("https://rating.kinopoisk.ru/$foundKpId.xml", wikidataHeaders = false)
                 if (!xml.isNullOrBlank()) {
@@ -92,6 +110,9 @@ class RatingsApi(
                     if (kpRating == null && parsedKp != null) kpRating = parsedKp
                     if (imdbRating == null && parsedImdb != null) imdbRating = parsedImdb
                 }
+            }.onFailure {
+                // Back off for 5 minutes if Kinopoisk rating endpoint is unreachable/geo-blocked
+                kpBlockedUntilMs = System.currentTimeMillis() + 5 * 60_000L
             }
         }
 
@@ -110,10 +131,10 @@ class RatingsApi(
     private fun executeGet(url: String, wikidataHeaders: Boolean): String? {
         val req = Request.Builder().url(url).apply {
             if (wikidataHeaders) {
-                header("User-Agent", "Prism/1.2.0 (https://github.com/sh1zuku-svg/prism)")
+                header("User-Agent", "Prism/1.2.1 (https://github.com/sh1zuku-svg/prism)")
             }
         }.build()
-        return httpClient.newCall(req).execute().use { resp ->
+        return fastClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return@use null
             resp.body?.string()
         }
