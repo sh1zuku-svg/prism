@@ -754,10 +754,18 @@ fun MyTorrentsScreen(
                                             val hash = torr.hash
                                             scope.launch {
                                                 val dlUrl = container.torrServer.buildStreamUrl(hash, file)
-                                                com.lampa.nativeapp.data.remote.MediaDownloadHelper.enqueueDownload(
-                                                    context, dlUrl, file.displayTitle, settings
+                                                container.downloadManager.enqueue(
+                                                    com.lampa.nativeapp.data.remote.DownloadRequest(
+                                                        url = dlUrl,
+                                                        title = file.displayTitle,
+                                                        sourceType = "TORRENT",
+                                                        season = file.season ?: 0,
+                                                        episode = file.episode ?: 0,
+                                                        torrHash = hash,
+                                                        torrFileId = file.id
+                                                    )
                                                 ).onSuccess {
-                                                    Toast.makeText(context, "Загрузка начата: ${file.displayTitle}", Toast.LENGTH_SHORT).show()
+                                                    Toast.makeText(context, "Добавлено в загрузки: ${file.displayTitle}", Toast.LENGTH_SHORT).show()
                                                 }.onFailure { err ->
                                                     Toast.makeText(context, err.localizedMessage ?: "Ошибка загрузки", Toast.LENGTH_SHORT).show()
                                                 }

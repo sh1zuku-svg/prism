@@ -2,6 +2,25 @@
 
 All notable changes in **Prism** (formerly *Lampa Native*) are documented here and automatically rendered inside the app update dialog and GitHub Releases.
 
+## [v1.4.0]
+### English
+- **Full Resumable Download Manager:** Built a persistent Room-backed download queue (`PrismDownloadManager`) with HTTP `Range` pause/resume, HLS `.m3u8` VOD segment downloading (including AES-128), live speed & ETA, `All / Active / Completed / Failed` filter tabs, Pause All / Resume All, Wi-Fi-only toggle, storage usage meter, external player / share support, and one-tap export to public `Downloads/Prism`.
+- **Download from Movie & Series Cards with Source Picker:** Added a dedicated **Download** button on every movie/series detail page, a **Download season** button, and per-episode download/offline-play icons. Pick your source from tracker search (with quality chips & batch multi-file checkboxes), existing **TorrServer** torrents, or **Online Plugins** (capturing plugin stream/playlist choices directly into the download queue).
+- **Audio Boost Fix (No More "Tin Can" Sound):** Replaced Android's `LoudnessEnhancer` DRC compressor with a custom transparent ExoPlayer PCM `CleanGainAudioProcessor` (`0 / +3 / +6 / +9 / +12 dB`) with a smooth soft-knee peak limiter and bit-exact pass-through when Off.
+- **Brightness & Player Lifecycle Fixes:** Restores window brightness (`BRIGHTNESS_OVERRIDE_NONE`) immediately upon exiting the player, switching to PiP, or backgrounding; reads actual system brightness before dragging; prevents overlapping PiP audio when launching an external player or casting; fixes stale timeline saving across episode switches; and clears temporary queues on player exit.
+
+### Українська
+- **Повноцінний менеджер завантажень:** Створено власну чергу завантажень на Room (`PrismDownloadManager`) із паузою/продовженням (`HTTP Range`), підтримкою HLS `.m3u8` потоків (включно з AES-128), живою швидкістю й ETA, фільтрами (`Усі / Активні / Готові / Помилки`), кнопками «Пауза всі» / «Продовжити всі», перемикачем «Тільки Wi-Fi», контролем пам'яті, відкриттям у зовнішніх плеєрах та експортом у публічну папку `Downloads/Prism`.
+- **Кнопка «Завантажити» на картках і вибір джерела:** На сторінках фільмів, серіалів, сезонів і кожної серії з'явилися кнопки завантаження й офлайн-перегляду. Можна обрати пошук торентів (з фільтрами якості й пакетним вибором файлів/сезону), уже додані роздачі `TorrServer` або онлайн-плагіни з перехопленням потоку в чергу.
+- **Виправлено «звук як у банці» під час підсилення:** Замість агресивного системного `LoudnessEnhancer` реалізовано власний прозорий PCM `CleanGainAudioProcessor` у конвеєрі ExoPlayer (`0 / +3 / +6 / +9 / +12 dB`) з м'яким лімітером піків та повним обходом без спотворень у режимі «Вимк».
+- **Виправлено баги яскравості й життєвого циклу плеєра:** Яскравість екрана миттєво повертається до системної після виходу з плеєра, переходу в PiP або згортання; перший свайп тепер бере реальну системну яскравість; виправлено накладення PiP під час відкриття зовнішнього плеєра чи трансляції.
+
+### Русский
+- **Полноценный менеджер загрузок:** Реализована постоянная очередь загрузок на Room (`PrismDownloadManager`) с паузой и возобновлением (`HTTP Range`), загрузкой HLS `.m3u8` потоков (включая AES-128), живой скоростью и ETA, фильтрами (`Все / Активные / Готовые / Ошибки`), кнопками «Пауза для всех» / «Возобновить», режимом **Только Wi-Fi**, статистикой памяти, шарингом / внешним плеером и экспортом в общую папку `Downloads/Prism`.
+- **Кнопка «Скачать» на карточке фильма, сезонах и сериях с выбором источника:** Добавлен выбор откуда качать — поиск торрентов (с фильтрами качества и пакетным выбором нескольких файлов или целого сезона), раздачи из вашего `TorrServer` или онлайн-плагины (перехват выбранного потока/плейлиста прямо в менеджер загрузок). Также добавлены бейджи «Смотреть офлайн».
+- **Исправлен баг усиления звука («как в банке»):** Вместо агрессивного системного компрессора `LoudnessEnhancer` встроен прозрачный ExoPlayer PCM-процессор `CleanGainAudioProcessor` (`0 / +3 / +6 / +9 / +12 dB`) с мягким лимитером пиков и нулевым вмешательством при выключенном усилении.
+- **Исправлены баги яркости и плеера:** Яркость окна мгновенно сбрасывается к системной при выходе из плеера, в PiP или сворачивании; жест яркости стартует от реального системного уровня без скачков; устранено наложение PiP при запуске внешнего плеера/трансляции; исправлено сохранение таймкода при переключении серий и очистка очереди при выходе.
+
 ## [v1.3.1]
 ### English
 - **Live Torrent Preload & Telemetry Dialogs:** Replaced the ~10-second silent wait after selecting a torrent file with an instant **Preloading torrent** dialog displaying real-time TorrServer buffer progress (`%`, `preloaded / target` MB progress bar), download speed (`↓/s`), active/total peers, connected seeders, localized TorrServer status, elapsed timer, and a **Play now** button to jump straight into playback without waiting for 100% buffer completion.

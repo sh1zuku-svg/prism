@@ -145,9 +145,18 @@ class MainActivity : ComponentActivity() {
         extractDeepLinkRoute(intent)?.let { deepLinkRouteState.value = it }
     }
 
+    override fun onResume() {
+        super.onResume()
+        (application as LampaApplication).container.suppressAutoPipOnce = false
+    }
+
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         val container = (application as LampaApplication).container
+        if (container.suppressAutoPipOnce) {
+            container.suppressAutoPipOnce = false
+            return
+        }
         if (latestAutoPip &&
             container.isInPlayerScreen &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
@@ -288,6 +297,12 @@ private fun LampaRootApp(
     LaunchedEffect(Unit) {
         launch {
             container.pluginBridge.playRequests.collect { req ->
+                val downloadHook = container.pendingDownloadPluginRequest
+                if (downloadHook != null) {
+                    container.pendingDownloadPluginRequest = null
+                    downloadHook(req)
+                    return@collect
+                }
                 if (req.playlist.isNotEmpty()) {
                     val idx = req.playlist.indexOfFirst { it.streamUrl == req.url }.coerceAtLeast(0)
                     container.activePlaybackQueue = PlaybackQueueContext(
@@ -476,9 +491,11 @@ private fun LampaRootApp(
 
                 composable(LampaRoutes.DOWNLOADS) {
                     com.lampa.nativeapp.ui.screens.DownloadsScreen(
+                        container = container,
                         onBack = { navController.popBackStack() },
-                        onPlayLocal = { uri, title ->
-                            LampaRoutes.player(uri, title)?.let { route ->
+                        onOpenDetail = { mType, id -> navController.navigate(LampaRoutes.detail(mType, id)) },
+                        onPlayLocal = { uri, title, cardId, mType, s, e ->
+                            LampaRoutes.player(uri, title, cardId, mType, s, e)?.let { route ->
                                 navController.navigate(route)
                             }
                         }
@@ -605,6 +622,13 @@ private fun LampaRootApp(
                         onOpenPerson = { pid -> navController.navigate(LampaRoutes.person(pid)) },
                         onOpenTorrents = { mType, mId, t, ot, y ->
                             navController.navigate(LampaRoutes.torrents(mType, mId, t, ot, y))
+                        },
+                        onOpenDownloads = { navController.navigate(LampaRoutes.DOWNLOADS) },
+                        onOpenSettings = { navigateProtected(LampaRoutes.SETTINGS) },
+                        onPlayLocal = { streamUrl, playTitle, cId, mType, s, e ->
+                            LampaRoutes.player(streamUrl, playTitle, cId, mType, s, e)?.let { route ->
+                                navController.navigate(route)
+                            }
                         }
                     )
                 }

@@ -98,7 +98,16 @@ data class PrismStrings(
     val torrentBufferingBuffer: String,
     val torrentLaunchNow: String,
     val torrentPeersLabel: String,
-    val torrentSeedersLabel: String
+    val torrentSeedersLabel: String,
+    val downloadSourceTitle: String,
+    val downloadSelected: String,
+    val downloadPause: String,
+    val downloadResume: String,
+    val downloadWifiOnly: String,
+    val downloadWaitingWifi: String,
+    val downloadQueued: String,
+    val downloadSeasonBtn: String,
+    val downloadOfflineWatch: String
 )
 
 val RuStrings = PrismStrings(
@@ -195,7 +204,16 @@ val RuStrings = PrismStrings(
     torrentBufferingBuffer = "Буферизация потока...",
     torrentLaunchNow = "Запустить сразу",
     torrentPeersLabel = "Пиры",
-    torrentSeedersLabel = "Сиды"
+    torrentSeedersLabel = "Сиды",
+    downloadSourceTitle = "Откуда скачать",
+    downloadSelected = "Скачать",
+    downloadPause = "Пауза",
+    downloadResume = "Продолжить",
+    downloadWifiOnly = "Только Wi-Fi",
+    downloadWaitingWifi = "Ожидание Wi-Fi",
+    downloadQueued = "В очереди",
+    downloadSeasonBtn = "Скачать сезон",
+    downloadOfflineWatch = "Смотреть офлайн"
 )
 
 val UkStrings = PrismStrings(
@@ -292,7 +310,16 @@ val UkStrings = PrismStrings(
     torrentBufferingBuffer = "Буферизація потоку...",
     torrentLaunchNow = "Запустити одразу",
     torrentPeersLabel = "Піри",
-    torrentSeedersLabel = "Сіди"
+    torrentSeedersLabel = "Сіди",
+    downloadSourceTitle = "Звідки завантажити",
+    downloadSelected = "Завантажити",
+    downloadPause = "Пауза",
+    downloadResume = "Продовжити",
+    downloadWifiOnly = "Тільки Wi-Fi",
+    downloadWaitingWifi = "Очікування Wi-Fi",
+    downloadQueued = "У черзі",
+    downloadSeasonBtn = "Завантажити сезон",
+    downloadOfflineWatch = "Дивитися офлайн"
 )
 
 val EnStrings = PrismStrings(
@@ -389,7 +416,16 @@ val EnStrings = PrismStrings(
     torrentBufferingBuffer = "Buffering stream...",
     torrentLaunchNow = "Play now",
     torrentPeersLabel = "Peers",
-    torrentSeedersLabel = "Seeds"
+    torrentSeedersLabel = "Seeds",
+    downloadSourceTitle = "Choose download source",
+    downloadSelected = "Download",
+    downloadPause = "Pause",
+    downloadResume = "Resume",
+    downloadWifiOnly = "Wi-Fi only",
+    downloadWaitingWifi = "Waiting for Wi-Fi",
+    downloadQueued = "Queued",
+    downloadSeasonBtn = "Download season",
+    downloadOfflineWatch = "Watch offline"
 )
 
 fun stringsFor(langCode: String): PrismStrings = when (langCode.lowercase()) {

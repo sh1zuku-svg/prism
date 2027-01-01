@@ -3,4 +3,10 @@
     <cache-path
         name="updates"
         path="updates/" />
+    <external-files-path
+        name="downloads"
+        path="." />
+    <files-path
+        name="internal_downloads"
+        path="." />
 </paths>

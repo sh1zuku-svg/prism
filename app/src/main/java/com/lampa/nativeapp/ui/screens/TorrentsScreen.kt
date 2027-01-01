@@ -633,13 +633,51 @@ fun TorrentsScreen(
                     .navigationBarsPadding()
                     .padding(bottom = 16.dp)
             ) {
-                Text(
-                    torr.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        torr.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (torr.files.size > 1) {
+                        TextButton(onClick = {
+                            val selectedHash = torr.hash
+                            scope.launch {
+                                val reqs = torr.files.map { f ->
+                                    com.lampa.nativeapp.data.remote.DownloadRequest(
+                                        url = container.torrServer.buildStreamUrl(selectedHash, f),
+                                        title = f.displayTitle,
+                                        sourceType = "TORRENT",
+                                        cardId = cardId,
+                                        mediaType = mediaType,
+                                        season = f.season ?: 0,
+                                        episode = f.episode ?: 0,
+                                        posterPath = movieItem?.posterPath,
+                                        torrHash = selectedHash,
+                                        torrFileId = f.id
+                                    )
+                                }
+                                container.downloadManager.enqueueBatch(reqs)
+                                    .onSuccess {
+                                        Toast.makeText(context, "Добавлено в загрузки: ${reqs.size}", Toast.LENGTH_SHORT).show()
+                                    }
+                                    .onFailure { err ->
+                                        Toast.makeText(context, err.localizedMessage ?: "Ошибка загрузки", Toast.LENGTH_SHORT).show()
+                                    }
+                            }
+                        }) {
+                            Text("Скачать все (${torr.files.size})")
+                        }
+                    }
+                }
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -659,10 +697,21 @@ fun TorrentsScreen(
                                         val selectedHash = torr.hash
                                         scope.launch {
                                             val dlUrl = container.torrServer.buildStreamUrl(selectedHash, file)
-                                            com.lampa.nativeapp.data.remote.MediaDownloadHelper.enqueueDownload(
-                                                context, dlUrl, file.displayTitle, settings
+                                            container.downloadManager.enqueue(
+                                                com.lampa.nativeapp.data.remote.DownloadRequest(
+                                                    url = dlUrl,
+                                                    title = file.displayTitle,
+                                                    sourceType = "TORRENT",
+                                                    cardId = cardId,
+                                                    mediaType = mediaType,
+                                                    season = file.season ?: 0,
+                                                    episode = file.episode ?: 0,
+                                                    posterPath = movieItem?.posterPath,
+                                                    torrHash = selectedHash,
+                                                    torrFileId = file.id
+                                                )
                                             ).onSuccess {
-                                                Toast.makeText(context, "Загрузка начата: ${file.displayTitle}", Toast.LENGTH_SHORT).show()
+                                                Toast.makeText(context, "Добавлено в загрузки: ${file.displayTitle}", Toast.LENGTH_SHORT).show()
                                             }.onFailure { err ->
                                                 Toast.makeText(context, err.localizedMessage ?: "Ошибка загрузки", Toast.LENGTH_SHORT).show()
                                             }

@@ -36,6 +36,9 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.Downloading
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
@@ -62,9 +65,11 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -95,11 +100,15 @@ import com.lampa.nativeapp.data.model.MediaDetail
 import com.lampa.nativeapp.data.model.MediaType
 import com.lampa.nativeapp.data.model.PersonDetail
 import com.lampa.nativeapp.data.model.ReactionItem
+import com.lampa.nativeapp.data.remote.DownloadStatus
 import com.lampa.nativeapp.data.remote.TmdbApi
+import com.lampa.nativeapp.plugin.PluginPlayRequest
+import com.lampa.nativeapp.ui.components.DownloadSourcePickerSheet
 import com.lampa.nativeapp.ui.components.EmptyOrErrorState
 import com.lampa.nativeapp.ui.components.LoadingCenter
 import com.lampa.nativeapp.ui.components.MediaCarouselRow
 import com.lampa.nativeapp.ui.components.SectionHeader
+import com.lampa.nativeapp.ui.i18n.LocalStrings
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -115,7 +124,10 @@ fun DetailScreen(
     onBack: () -> Unit,
     onOpenDetail: (MediaType, Int) -> Unit,
     onOpenPerson: (Int) -> Unit,
-    onOpenTorrents: (MediaType, Int, String, String, String) -> Unit
+    onOpenTorrents: (MediaType, Int, String, String, String) -> Unit,
+    onOpenDownloads: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onPlayLocal: (String, String, Int, MediaType, Int, Int) -> Unit
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
@@ -123,6 +135,7 @@ fun DetailScreen(
     val account by container.settingsRepository.accountFlow.collectAsState(initial = com.lampa.nativeapp.data.model.CubAccount())
     val activeBookmarks by container.repository.observeCardBookmarkTypes(id).collectAsState(initial = emptySet())
     val timelines by container.repository.observeTimelinesForCard(id).collectAsState(initial = emptyList())
+    val cardDownloads by container.downloadManager.observeForCard(id).collectAsState(initial = emptyList())
     val allPluginActions by container.pluginBridge.cardActionsByKey.collectAsState()
     val activePluginModal by container.pluginBridge.activeModal.collectAsState()
     val cardKey = "${mediaType.apiValue}_$id"
@@ -143,6 +156,17 @@ fun DetailScreen(
     var showBookmarksSheet by remember { mutableStateOf(false) }
     var showReactionSheet by remember { mutableStateOf(false) }
     var showTrailersSheet by remember { mutableStateOf(false) }
+
+    var showDownloadPicker by remember { mutableStateOf(false) }
+    var downloadTargetSeason by remember { mutableStateOf<Int?>(null) }
+    var downloadTargetEpisode by remember { mutableStateOf<Int?>(null) }
+    var capturedPluginDownload by remember { mutableStateOf<PluginPlayRequest?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            container.pendingDownloadPluginRequest = null
+        }
+    }
     var commentDraft by remember { mutableStateOf("") }
     var sendingComment by remember { mutableStateOf(false) }
     var commentError by remember { mutableStateOf<String?>(null) }
@@ -504,26 +528,39 @@ fun DetailScreen(
                             Text("Торренты")
                         }
 
+                        FilledTonalButton(
+                            onClick = {
+                                downloadTargetSeason = if (d.item.mediaType == MediaType.TV) selectedSeason else null
+                                downloadTargetEpisode = null
+                                capturedPluginDownload = null
+                                showDownloadPicker = true
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(strings.downloadSelected)
+                        }
+                    }
+
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         if (d.trailers.isNotEmpty()) {
-                            FilledTonalButton(
-                                onClick = { showTrailersSheet = true },
-                                modifier = Modifier.weight(1f)
+                            OutlinedButton(
+                                onClick = { showTrailersSheet = true }
                             ) {
                                 Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text("Трейлер")
                             }
                         }
-                    }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
                         val hasAnyBookmark = activeBookmarks.any { it != BookmarkType.HISTORY }
                         OutlinedButton(
-                            onClick = { showBookmarksSheet = true },
-                            modifier = Modifier.weight(1f)
+                            onClick = { showBookmarksSheet = true }
                         ) {
                             Icon(
                                 if (hasAnyBookmark) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
@@ -536,12 +573,75 @@ fun DetailScreen(
 
                         if (settings.showCardReactions) {
                             OutlinedButton(
-                                onClick = { showReactionSheet = true },
-                                modifier = Modifier.weight(1f)
+                                onClick = { showReactionSheet = true }
                             ) {
                                 Icon(Icons.Rounded.AddReaction, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Реакция")
+                            }
+                        }
+                    }
+
+                    val completedDownload = cardDownloads.firstOrNull { it.status == DownloadStatus.COMPLETED }
+                    val activeDownload = cardDownloads.firstOrNull {
+                        it.status == DownloadStatus.DOWNLOADING ||
+                            it.status == DownloadStatus.QUEUED ||
+                            it.status == DownloadStatus.WAITING_WIFI
+                    }
+                    if (completedDownload != null && d.item.mediaType == MediaType.MOVIE) {
+                        Surface(
+                            onClick = {
+                                onPlayLocal(
+                                    container.downloadManager.playableUriFor(completedDownload),
+                                    completedDownload.title,
+                                    d.item.id,
+                                    d.item.mediaType,
+                                    0,
+                                    0
+                                )
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Rounded.DownloadDone, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                                Text(
+                                    strings.downloadOfflineWatch,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                            }
+                        }
+                    } else if (activeDownload != null) {
+                        Surface(
+                            onClick = onOpenDownloads,
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh
+                        ) {
+                            val pct = if (activeDownload.totalBytes > 0L) {
+                                " (${((activeDownload.bytesDownloaded * 100L) / activeDownload.totalBytes).toInt().coerceIn(0, 100)}%)"
+                            } else ""
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Rounded.Downloading, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Text(
+                                    "${strings.downloadRunning}$pct • ${strings.downloadsTitle}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
                         }
                     }
@@ -615,7 +715,27 @@ fun DetailScreen(
             // TV Seasons & Episodes
             if (d.item.mediaType == MediaType.TV && d.seasons.isNotEmpty()) {
                 item("seasons") {
-                    SectionHeader("Сезоны и серии")
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(end = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            SectionHeader("Сезоны и серии")
+                        }
+                        TextButton(onClick = {
+                            downloadTargetSeason = selectedSeason
+                            downloadTargetEpisode = null
+                            capturedPluginDownload = null
+                            showDownloadPicker = true
+                        }) {
+                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("${strings.downloadSeasonBtn} $selectedSeason")
+                        }
+                    }
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -656,6 +776,9 @@ fun DetailScreen(
                     val tl = timelineMap["${ep.seasonNumber}_${ep.episodeNumber}"]
                     val pct = tl?.percent ?: 0
                     val watched = pct >= 85
+                    val epDl = cardDownloads.firstOrNull {
+                        it.season == ep.seasonNumber && it.episode == ep.episodeNumber
+                    }
                     Card(
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -710,6 +833,41 @@ fun DetailScreen(
                                         color = if (ep.isUpcoming) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
+                            }
+                            IconButton(
+                                onClick = {
+                                    if (epDl != null && epDl.status == DownloadStatus.COMPLETED) {
+                                        onPlayLocal(
+                                            container.downloadManager.playableUriFor(epDl),
+                                            epDl.title,
+                                            d.item.id,
+                                            d.item.mediaType,
+                                            ep.seasonNumber,
+                                            ep.episodeNumber
+                                        )
+                                    } else if (epDl != null && (epDl.status == DownloadStatus.DOWNLOADING || epDl.status == DownloadStatus.QUEUED)) {
+                                        onOpenDownloads()
+                                    } else {
+                                        downloadTargetSeason = ep.seasonNumber
+                                        downloadTargetEpisode = ep.episodeNumber
+                                        capturedPluginDownload = null
+                                        showDownloadPicker = true
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = when (epDl?.status) {
+                                        DownloadStatus.COMPLETED -> Icons.Rounded.DownloadDone
+                                        DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED -> Icons.Rounded.Downloading
+                                        else -> Icons.Rounded.Download
+                                    },
+                                    contentDescription = strings.downloadSelected,
+                                    tint = if (epDl?.status == DownloadStatus.COMPLETED || epDl?.status == DownloadStatus.DOWNLOADING) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
                             }
                             IconButton(
                                 onClick = {
@@ -1073,6 +1231,31 @@ fun DetailScreen(
                 }
             }
         }
+    }
+
+    if (showDownloadPicker) {
+        DownloadSourcePickerSheet(
+            item = d.item,
+            container = container,
+            pluginActions = pluginActions,
+            targetSeason = downloadTargetSeason,
+            targetEpisode = downloadTargetEpisode,
+            initialCapturedPluginPlay = capturedPluginDownload,
+            onRequestPluginPick = { act ->
+                showDownloadPicker = false
+                container.pendingDownloadPluginRequest = { req ->
+                    capturedPluginDownload = req
+                    showDownloadPicker = true
+                }
+                container.pluginBridge.triggerAction(act.id)
+            },
+            onOpenDownloads = onOpenDownloads,
+            onOpenSettings = onOpenSettings,
+            onDismiss = {
+                showDownloadPicker = false
+                capturedPluginDownload = null
+            }
+        )
     }
 }
 

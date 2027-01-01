@@ -142,6 +142,10 @@ data class AppSettings(
     val skippedUpdateTag: String = "",
     val episodeNotificationsEnabled: Boolean = true,
 
+    // Downloads
+    val wifiOnlyDownloads: Boolean = false,
+    val maxConcurrentDownloads: Int = 2,
+
     // Menu & Home Row Ordering
     val hiddenMenuIds: List<String> = emptyList(),
     val menuOrder: List<String> = defaultMenuOrder(),

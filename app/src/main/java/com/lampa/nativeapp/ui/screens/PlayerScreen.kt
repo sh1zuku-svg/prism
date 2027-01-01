@@ -3,17 +3,20 @@ package com.lampa.nativeapp.ui.screens
 import android.app.Activity
 import android.app.PictureInPictureParams
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.media.AudioManager
-import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.util.Base64
 import android.util.Rational
 import android.util.TypedValue
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -95,6 +98,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -102,6 +106,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -114,6 +119,9 @@ import androidx.core.app.PictureInPictureModeChangedInfo
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -128,6 +136,8 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.session.MediaSession
@@ -142,6 +152,7 @@ import com.lampa.nativeapp.data.model.ResumeMode
 import com.lampa.nativeapp.data.remote.MediaDownloadHelper
 import com.lampa.nativeapp.data.remote.TorrServerClient
 import com.lampa.nativeapp.data.remote.TorrentTitleParser
+import com.lampa.nativeapp.player.CleanGainAudioProcessor
 import com.lampa.nativeapp.ui.components.LoadingCenter
 import com.lampa.nativeapp.ui.i18n.LocalStrings
 import kotlinx.coroutines.CoroutineScope
@@ -150,6 +161,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -165,7 +177,31 @@ fun PlayerScreen(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
-    val activity = view.context as? Activity
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val configuration = LocalConfiguration.current
+    val activity = remember(context, view) {
+        generateSequence(view.context) { (it as? ContextWrapper)?.baseContext }
+            .filterIsInstance<Activity>()
+            .firstOrNull()
+            ?: generateSequence(context) { (it as? ContextWrapper)?.baseContext }
+                .filterIsInstance<Activity>()
+                .firstOrNull()
+    }
+    val initialWindowBrightness = remember(activity) {
+        activity?.window?.attributes?.screenBrightness
+            ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+    }
+    var playerBrightness by remember { mutableStateOf<Float?>(null) }
+
+    fun applyWindowBrightness(value: Float) {
+        activity?.window?.let { w ->
+            val lp = w.attributes
+            if (lp.screenBrightness != value) {
+                lp.screenBrightness = value
+                w.attributes = lp
+            }
+        }
+    }
 
     val loadedSettings by produceState<AppSettings?>(initialValue = null, streamUrl) {
         value = container.settingsRepository.currentSettings()
@@ -187,6 +223,7 @@ fun PlayerScreen(
     val currentItem = queueItems.getOrElse(activeQueueIdx) {
         PlaybackEpisodeItem(title = title, streamUrl = streamUrl, season = season, episode = episode)
     }
+    val latestCurrentItem by rememberUpdatedState(currentItem)
 
     var isInPipMode by remember {
         mutableStateOf(
@@ -194,19 +231,20 @@ fun PlayerScreen(
         )
     }
 
-    // Track player lifecycle for PiP, orientation, keep-screen-on, and immersive bars
-    DisposableEffect(view, loadedSettings?.playerAutoLandscape) {
+    // Track player lifecycle for PiP, orientation, brightness restoration, keep-screen-on, and immersive bars
+    DisposableEffect(view, activity) {
         container.isInPlayerScreen = true
         view.keepScreenOn = true
         val compActivity = activity as? ComponentActivity
         val pipListener = Consumer<PictureInPictureModeChangedInfo> { info ->
             isInPipMode = info.isInPictureInPictureMode
+            if (info.isInPictureInPictureMode) {
+                applyWindowBrightness(initialWindowBrightness)
+            } else {
+                playerBrightness?.let { applyWindowBrightness(it) }
+            }
         }
         compActivity?.addOnPictureInPictureModeChangedListener(pipListener)
-
-        if (loadedSettings?.playerAutoLandscape == true && activity != null) {
-            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        }
 
         val window = activity?.window
         val controller = window?.let { WindowCompat.getInsetsController(it, view) }
@@ -215,10 +253,18 @@ fun PlayerScreen(
 
         onDispose {
             container.isInPlayerScreen = false
+            container.activePlaybackQueue = null
             view.keepScreenOn = false
             compActivity?.removeOnPictureInPictureModeChangedListener(pipListener)
+            applyWindowBrightness(initialWindowBrightness)
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             controller?.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    LaunchedEffect(loadedSettings?.playerAutoLandscape, activity) {
+        if (loadedSettings?.playerAutoLandscape == true && activity != null) {
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         }
     }
 
@@ -240,8 +286,8 @@ fun PlayerScreen(
     var resizeMode by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
     var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
     var isHolding2x by remember { mutableStateOf(false) }
-    var audioBoostMb by remember { mutableIntStateOf(0) }
-    var audioSessionId by remember { mutableIntStateOf(C.AUDIO_SESSION_ID_UNSET) }
+    var audioBoostDb by remember { mutableFloatStateOf(0f) }
+    val cleanGainProcessor = remember { CleanGainAudioProcessor() }
     var externalSubtitleUri by remember(currentItem.streamUrl) { mutableStateOf<Uri?>(null) }
     var pendingSubSeekMs by remember(currentItem.streamUrl) { mutableLongStateOf(0L) }
     var playerError by remember { mutableStateOf<String?>(null) }
@@ -279,8 +325,19 @@ fun PlayerScreen(
             .setAllowCrossProtocolRedirects(true)
             .setDefaultRequestProperties(headers)
 
-        val renderersFactory = DefaultRenderersFactory(context)
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+        val renderersFactory = object : DefaultRenderersFactory(context) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(cleanGainProcessor))
+                    .build()
+            }
+        }.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
 
         val trackSelector = DefaultTrackSelector(context).apply {
             parameters = buildUponParameters()
@@ -322,24 +379,43 @@ fun PlayerScreen(
         }
     }
 
-    var loudnessEnhancer by remember { mutableStateOf<LoudnessEnhancer?>(null) }
-    DisposableEffect(audioSessionId) {
-        val instance = if (audioSessionId != C.AUDIO_SESSION_ID_UNSET && audioSessionId > 0) {
-            runCatching { LoudnessEnhancer(audioSessionId) }.getOrNull()
-        } else null
-        loudnessEnhancer = instance
-        onDispose {
-            runCatching { instance?.release() }
-            loudnessEnhancer = null
+    LaunchedEffect(audioBoostDb) {
+        cleanGainProcessor.boostDb = audioBoostDb
+    }
+
+    LaunchedEffect(showAudioDialog, showSubtitleDialog, showEpisodesDialog, showSpeedMenu, isInPipMode) {
+        if (!showAudioDialog && !showSubtitleDialog && !showEpisodesDialog && !showSpeedMenu && !isInPipMode) {
+            activity?.window?.let { WindowCompat.getInsetsController(it, view) }
+                ?.hide(WindowInsetsCompat.Type.systemBars())
         }
     }
-    LaunchedEffect(loudnessEnhancer, audioBoostMb) {
-        loudnessEnhancer?.let { le ->
-            runCatching {
-                le.setTargetGain(audioBoostMb)
-                le.enabled = audioBoostMb > 0
+
+    DisposableEffect(lifecycleOwner, exoPlayer, activity) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> {
+                    if (!isInPipMode) {
+                        applyWindowBrightness(initialWindowBrightness)
+                    }
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    applyWindowBrightness(initialWindowBrightness)
+                    if (!isInPipMode) {
+                        exoPlayer.pause()
+                    }
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    if (!isInPipMode) {
+                        playerBrightness?.let { applyWindowBrightness(it) }
+                        activity?.window?.let { WindowCompat.getInsetsController(it, view) }
+                            ?.hide(WindowInsetsCompat.Type.systemBars())
+                    }
+                }
+                else -> Unit
             }
         }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     // Load active item when episode index or external subtitle changes
@@ -396,13 +472,8 @@ fun PlayerScreen(
         val mediaSession = runCatching {
             MediaSession.Builder(context, exoPlayer).build()
         }.getOrNull()
-        audioSessionId = exoPlayer.audioSessionId
 
         val listener = object : Player.Listener {
-            override fun onAudioSessionIdChanged(sessionId: Int) {
-                audioSessionId = sessionId
-            }
-
             override fun onPlayerError(error: PlaybackException) {
                 isBuffering = false
                 playerError = error.localizedMessage ?: "Ошибка воспроизведения (${error.errorCodeName})"
@@ -437,7 +508,7 @@ fun PlayerScreen(
             exoPlayer.removeListener(listener)
             val finalPos = exoPlayer.currentPosition.coerceAtLeast(0L)
             val finalDur = exoPlayer.duration.coerceAtLeast(0L)
-            val closingItem = currentItem
+            val closingItem = latestCurrentItem
             if (cardId > 0 && finalDur > 0L) {
                 CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                     container.repository.saveTimeline(
@@ -518,6 +589,8 @@ fun PlayerScreen(
     }
 
     fun openExternalPlayer() {
+        exoPlayer.pause()
+        container.suppressAutoPipOnce = true
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(Uri.parse(currentItem.streamUrl), "video/*")
             if (settings.externalPlayerPackage.isNotBlank()) {
@@ -526,10 +599,15 @@ fun PlayerScreen(
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { context.startActivity(intent) }
-            .onFailure { externalPlayerError = true }
+            .onFailure {
+                container.suppressAutoPipOnce = false
+                externalPlayerError = true
+            }
     }
 
     fun castStreamToTv() {
+        exoPlayer.pause()
+        container.suppressAutoPipOnce = true
         val viewIntent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(Uri.parse(currentItem.streamUrl), "video/*")
             putExtra("title", currentItem.title)
@@ -538,7 +616,10 @@ fun PlayerScreen(
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { context.startActivity(chooser) }
-            .onFailure { Toast.makeText(context, strings.castToTv, Toast.LENGTH_SHORT).show() }
+            .onFailure {
+                container.suppressAutoPipOnce = false
+                Toast.makeText(context, strings.castToTv, Toast.LENGTH_SHORT).show()
+            }
     }
 
     fun enterPip() {
@@ -619,7 +700,13 @@ fun PlayerScreen(
                         totalDeltaY = 0f
                         startPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                         val curBright = activity?.window?.attributes?.screenBrightness ?: -1f
-                        startBrightness = if (curBright < 0f) 0.5f else curBright
+                        startBrightness = if (curBright < 0f) {
+                            playerBrightness ?: (runCatching {
+                                Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255f
+                            }.getOrNull() ?: 0.5f).coerceIn(0.05f, 1.0f)
+                        } else {
+                            curBright
+                        }
                         startVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()
                     },
                     onDrag = { change, dragAmount ->
@@ -650,21 +737,18 @@ fun PlayerScreen(
                             }
                             2 -> {
                                 val norm = (-totalDeltaY / playerSize.height.coerceAtLeast(1) * 1.4f)
-                                val nextBright = (startBrightness + norm).coerceIn(0.05f, 1.0f)
-                                activity?.window?.let { w ->
-                                    val lp = w.attributes
-                                    lp.screenBrightness = nextBright
-                                    w.attributes = lp
-                                }
+                                val nextBright = (startBrightness + norm).coerceIn(0.02f, 1.0f)
+                                playerBrightness = nextBright
+                                applyWindowBrightness(nextBright)
                                 hudFeedbackIsBrightness = true
                                 hudFeedbackIsVolume = false
-                                hudFeedbackText = "Яркость ${(nextBright * 100).toInt()}%"
+                                hudFeedbackText = "Яркость ${(nextBright * 100).roundToInt()}%"
                             }
                             3 -> {
                                 val norm = (-totalDeltaY / playerSize.height.coerceAtLeast(1) * maxVolume * 1.4f)
-                                val nextVol = (startVolume + norm).toInt().coerceIn(0, maxVolume)
+                                val nextVol = (startVolume + norm).roundToInt().coerceIn(0, maxVolume)
                                 audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, nextVol, 0)
-                                val pct = ((nextVol.toFloat() / maxVolume.toFloat()) * 100f).toInt()
+                                val pct = ((nextVol.toFloat() / maxVolume.toFloat()) * 100f).roundToInt()
                                 hudFeedbackIsVolume = true
                                 hudFeedbackIsBrightness = false
                                 hudFeedbackText = "Громкость $pct%"
@@ -954,8 +1038,7 @@ fun PlayerScreen(
                         }
                         IconButton(onClick = {
                             activity?.let { act ->
-                                val isPortrait = act.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_PORTRAIT ||
-                                    act.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                                val isPortrait = configuration.orientation == Configuration.ORIENTATION_PORTRAIT
                                 act.requestedOrientation = if (isPortrait) {
                                     ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                                 } else {
@@ -966,13 +1049,25 @@ fun PlayerScreen(
                             Icon(Icons.Rounded.ScreenRotation, contentDescription = "Повернуть", tint = Color.White)
                         }
                         IconButton(onClick = {
-                            MediaDownloadHelper.enqueueDownload(context, currentItem.streamUrl, currentItem.title, settings)
-                                .onSuccess {
-                                    Toast.makeText(context, "Загрузка начата в Загрузки/Prism", Toast.LENGTH_SHORT).show()
-                                }
-                                .onFailure { err ->
+                            CoroutineScope(SupervisorJob() + Dispatchers.Main).launch {
+                                container.downloadManager.enqueue(
+                                    com.lampa.nativeapp.data.remote.DownloadRequest(
+                                        url = currentItem.streamUrl,
+                                        title = currentItem.title,
+                                        sourceType = if (!queueContext?.torrHash.isNullOrBlank()) "TORRENT" else "ONLINE",
+                                        cardId = cardId,
+                                        mediaType = mediaType,
+                                        season = currentItem.season,
+                                        episode = currentItem.episode,
+                                        torrHash = queueContext?.torrHash.orEmpty(),
+                                        torrFileId = currentItem.fileIndex
+                                    )
+                                ).onSuccess {
+                                    Toast.makeText(context, "Добавлено в менеджер загрузок", Toast.LENGTH_SHORT).show()
+                                }.onFailure { err ->
                                     Toast.makeText(context, err.localizedMessage ?: "Ошибка загрузки", Toast.LENGTH_SHORT).show()
                                 }
+                            }
                         }) {
                             Icon(Icons.Rounded.Download, contentDescription = "Скачать", tint = Color.White)
                         }
@@ -1071,7 +1166,10 @@ fun PlayerScreen(
                                     )
                                 }
                             }
-                            IconButton(onClick = { exoPlayer.seekTo(exoPlayer.currentPosition + stepMs) }) {
+                            IconButton(onClick = {
+                                val dur = exoPlayer.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+                                exoPlayer.seekTo((exoPlayer.currentPosition + stepMs).coerceAtMost(dur))
+                            }) {
                                 Icon(Icons.Rounded.Forward10, contentDescription = "Вперёд", tint = Color.White, modifier = Modifier.size(38.dp))
                             }
                         }
@@ -1232,8 +1330,8 @@ fun PlayerScreen(
             title = strings.audioTracks,
             exoPlayer = exoPlayer,
             trackType = C.TRACK_TYPE_AUDIO,
-            audioBoostMb = audioBoostMb,
-            onAudioBoostChange = { audioBoostMb = it },
+            audioBoostDb = audioBoostDb,
+            onAudioBoostChange = { audioBoostDb = it },
             onDismiss = { showAudioDialog = false }
         )
     }
@@ -1259,8 +1357,8 @@ private fun TrackPickerDialog(
     title: String,
     exoPlayer: ExoPlayer,
     trackType: Int,
-    audioBoostMb: Int = 0,
-    onAudioBoostChange: ((Int) -> Unit)? = null,
+    audioBoostDb: Float = 0f,
+    onAudioBoostChange: ((Float) -> Unit)? = null,
     onPickExternalSubtitle: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
@@ -1275,14 +1373,15 @@ private fun TrackPickerDialog(
                     Text(strings.audioBoost, style = MaterialTheme.typography.labelLarge)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(
-                            0 to strings.audioBoostOff,
-                            600 to "+6 dB",
-                            1200 to "+12 dB",
-                            1800 to "+18 dB"
-                        ).forEach { (gainMb, label) ->
+                            0f to strings.audioBoostOff,
+                            3f to "+3 dB",
+                            6f to "+6 dB",
+                            9f to "+9 dB",
+                            12f to "+12 dB"
+                        ).forEach { (gainDb, label) ->
                             FilterChip(
-                                selected = audioBoostMb == gainMb,
-                                onClick = { onAudioBoostChange(gainMb) },
+                                selected = abs(audioBoostDb - gainDb) < 0.1f,
+                                onClick = { onAudioBoostChange(gainDb) },
                                 label = { Text(label) }
                             )
                         }
@@ -1299,34 +1398,38 @@ private fun TrackPickerDialog(
                 if (groups.isEmpty()) {
                     Text("Дорожки не найдены")
                 } else {
-                    groups.forEachIndexed { idx, group ->
-                        val format = group.getTrackFormat(0)
-                        val codec = format.sampleMimeType?.substringAfter('/')?.uppercase()
-                        val ch = if (format.channelCount > 0) "${format.channelCount}ch" else null
-                        val selected = group.isSelected
-                        val supported = group.isSupported
-                        val label = buildString {
-                            append(
-                                listOfNotNull(
-                                    format.label,
-                                    format.language?.uppercase(),
-                                    codec,
-                                    ch
-                                ).joinToString(" • ").ifBlank { "Дорожка ${idx + 1}" }
-                            )
-                            if (!supported) append(" (не поддерживается)")
-                        }
-                        TextButton(
-                            enabled = supported,
-                            onClick = {
-                                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                                    .buildUpon()
-                                    .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
-                                    .build()
-                                onDismiss()
+                    var trackCounter = 0
+                    groups.forEach { group ->
+                        for (trackIdx in 0 until group.length) {
+                            trackCounter++
+                            val format = group.getTrackFormat(trackIdx)
+                            val codec = format.sampleMimeType?.substringAfter('/')?.uppercase()
+                            val ch = if (format.channelCount > 0) "${format.channelCount}ch" else null
+                            val selected = group.isTrackSelected(trackIdx)
+                            val supported = group.isTrackSupported(trackIdx)
+                            val label = buildString {
+                                append(
+                                    listOfNotNull(
+                                        format.label,
+                                        format.language?.uppercase(),
+                                        codec,
+                                        ch
+                                    ).joinToString(" • ").ifBlank { "Дорожка $trackCounter" }
+                                )
+                                if (!supported) append(" (не поддерживается)")
                             }
-                        ) {
-                            Text(if (selected) "✓ $label" else label)
+                            TextButton(
+                                enabled = supported,
+                                onClick = {
+                                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                        .buildUpon()
+                                        .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, trackIdx))
+                                        .build()
+                                    onDismiss()
+                                }
+                            ) {
+                                Text(if (selected) "✓ $label" else label)
+                            }
                         }
                     }
                 }

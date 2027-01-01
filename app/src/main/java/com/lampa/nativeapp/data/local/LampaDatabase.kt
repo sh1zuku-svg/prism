@@ -76,6 +76,34 @@ data class ViewedTorrentEntity(
     val viewedAt: Long = System.currentTimeMillis()
 )
 
+@Entity(tableName = "downloads")
+data class DownloadEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val title: String,
+    val url: String,
+    val headersJson: String = "{}",
+    val sourceType: String = "DIRECT", // TORRENT | ONLINE | DIRECT
+    val cardId: Int = 0,
+    val mediaType: String = "movie",
+    val season: Int = 0,
+    val episode: Int = 0,
+    val posterPath: String? = null,
+    val torrHash: String = "",
+    val torrFileId: Int = -1,
+    val filePath: String = "",
+    val fileName: String = "",
+    val status: String = "QUEUED", // QUEUED | DOWNLOADING | PAUSED | COMPLETED | FAILED | CANCELLED
+    val bytesDownloaded: Long = 0L,
+    val totalBytes: Long = -1L,
+    val speedBytesPerSec: Long = 0L,
+    val isHls: Boolean = false,
+    val hlsSegmentsDone: Int = 0,
+    val hlsSegmentsTotal: Int = 0,
+    val errorMessage: String? = null,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
 @Dao
 interface BookmarkDao {
     @Query("SELECT * FROM bookmarks ORDER BY updatedAt DESC")
@@ -193,6 +221,50 @@ interface ViewedTorrentDao {
     suspend fun markViewed(entity: ViewedTorrentEntity)
 }
 
+@Dao
+interface DownloadDao {
+    @Query("SELECT * FROM downloads ORDER BY createdAt DESC")
+    fun observeAll(): Flow<List<DownloadEntity>>
+
+    @Query("SELECT * FROM downloads WHERE cardId = :cardId ORDER BY season ASC, episode ASC, createdAt DESC")
+    fun observeForCard(cardId: Int): Flow<List<DownloadEntity>>
+
+    @Query("SELECT * FROM downloads ORDER BY createdAt DESC")
+    suspend fun getAll(): List<DownloadEntity>
+
+    @Query("SELECT * FROM downloads WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): DownloadEntity?
+
+    @Query("SELECT * FROM downloads WHERE url = :url AND status != 'CANCELLED' LIMIT 1")
+    suspend fun findByUrl(url: String): DownloadEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: DownloadEntity): Long
+
+    @Query("UPDATE downloads SET status = :status, speedBytesPerSec = 0, errorMessage = :errorMessage, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateStatus(id: Long, status: String, errorMessage: String?, updatedAt: Long = System.currentTimeMillis())
+
+    @Query("UPDATE downloads SET bytesDownloaded = :bytes, totalBytes = :total, speedBytesPerSec = :speed, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateProgress(id: Long, bytes: Long, total: Long, speed: Long, updatedAt: Long = System.currentTimeMillis())
+
+    @Query("UPDATE downloads SET bytesDownloaded = :bytes, totalBytes = :total, speedBytesPerSec = :speed, hlsSegmentsDone = :segDone, hlsSegmentsTotal = :segTotal, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateHlsProgress(
+        id: Long,
+        bytes: Long,
+        total: Long,
+        speed: Long,
+        segDone: Int,
+        segTotal: Int,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query("DELETE FROM downloads WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM downloads WHERE status IN ('COMPLETED', 'FAILED', 'CANCELLED')")
+    suspend fun deleteFinishedAndFailed()
+}
+
 @Database(
     entities = [
         BookmarkEntity::class,
@@ -200,9 +272,10 @@ interface ViewedTorrentDao {
         SearchHistoryEntity::class,
         PluginEntity::class,
         TimetableEntity::class,
-        ViewedTorrentEntity::class
+        ViewedTorrentEntity::class,
+        DownloadEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class LampaDatabase : RoomDatabase() {
@@ -212,6 +285,7 @@ abstract class LampaDatabase : RoomDatabase() {
     abstract fun pluginDao(): PluginDao
     abstract fun timetableDao(): TimetableDao
     abstract fun viewedTorrentDao(): ViewedTorrentDao
+    abstract fun downloadDao(): DownloadDao
 
     companion object {
         fun create(context: Context): LampaDatabase =

@@ -63,12 +63,25 @@ class AppContainer(application: Application) {
     val torrServer = TorrServerClient(okHttpClient, json, settingsRepository)
     val pluginBridge = PluginBridge(application, okHttpClient, json)
     val appUpdater = AppUpdater(application, okHttpClient, json)
+    val downloadManager = com.lampa.nativeapp.data.remote.PrismDownloadManager(
+        context = application,
+        okHttpClient = okHttpClient,
+        downloadDao = database.downloadDao(),
+        settingsRepository = settingsRepository,
+        json = json
+    )
 
     @Volatile
     var activePlaybackQueue: PlaybackQueueContext? = null
 
     @Volatile
     var isInPlayerScreen: Boolean = false
+
+    @Volatile
+    var suppressAutoPipOnce: Boolean = false
+
+    @Volatile
+    var pendingDownloadPluginRequest: ((com.lampa.nativeapp.plugin.PluginPlayRequest) -> Unit)? = null
 }
 
 class LampaApplication : Application(), coil.ImageLoaderFactory {
