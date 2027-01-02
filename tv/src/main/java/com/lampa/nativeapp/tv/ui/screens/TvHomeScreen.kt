@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,6 +29,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -72,6 +74,9 @@ fun TvHomeScreen(
     val scope = rememberCoroutineScope()
 
     var focusedItem by remember { mutableStateOf<MediaItem?>(null) }
+    val heroCtaFocusRequester = remember { FocusRequester() }
+    val retryFocusRequester = remember { FocusRequester() }
+    var initialHeroFocused by remember { mutableStateOf(false) }
 
     LaunchedEffect(
         settings.catalogSource,
@@ -89,6 +94,15 @@ fun TvHomeScreen(
         ?: continueItems.firstOrNull()
         ?: feedState.rows.firstOrNull()?.items?.firstOrNull()
 
+    LaunchedEffect(heroItem?.id, feedState.isLoading, feedState.errorMessage) {
+        if (!feedState.isLoading && feedState.errorMessage != null && feedState.rows.isEmpty()) {
+            runCatching { retryFocusRequester.requestFocus() }
+        } else if (!initialHeroFocused && heroItem != null && !feedState.isLoading) {
+            initialHeroFocused = true
+            runCatching { heroCtaFocusRequester.requestFocus() }
+        }
+    }
+
     when {
         feedState.isLoading && feedState.rows.isEmpty() -> {
             TvLoadingCenter(strings.homeLoading)
@@ -105,7 +119,10 @@ fun TvHomeScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Button(onClick = { scope.launch { feedController.load(refresh = false) } }) {
+                    Button(
+                        onClick = { scope.launch { feedController.load(refresh = false) } },
+                        modifier = Modifier.focusRequester(retryFocusRequester)
+                    ) {
                         Icon(Icons.Rounded.Refresh, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
                         Text(strings.retry)
@@ -117,13 +134,15 @@ fun TvHomeScreen(
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 36.dp),
-                verticalArrangement = Arrangement.spacedBy(24.dp)
+                verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
                 if (heroItem != null) {
                     item("tv_hero") {
                         TvHeroBanner(
                             item = heroItem,
                             settings = settings,
+                            isRefreshing = feedState.isRefreshing,
+                            ctaFocusRequester = heroCtaFocusRequester,
                             onOpen = { onOpenDetail(heroItem.mediaType, heroItem.id) },
                             onToggleCatalogSource = {
                                 scope.launch {
@@ -181,26 +200,33 @@ fun TvHomeScreen(
 private fun TvHeroBanner(
     item: MediaItem,
     settings: AppSettings,
+    isRefreshing: Boolean,
+    ctaFocusRequester: FocusRequester,
     onOpen: () -> Unit,
     onToggleCatalogSource: () -> Unit,
     onRefresh: () -> Unit
 ) {
     val bg = MaterialTheme.colorScheme.background
     val accent = MaterialTheme.colorScheme.primary
+    val strings = LocalStrings.current
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(310.dp)
+            .heightIn(min = 270.dp, max = 296.dp)
     ) {
-        AsyncImage(
-            model = TmdbApi.imageUrl(item.backdropPath ?: item.posterPath, "w1280", settings),
-            contentDescription = item.title,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
-        )
+        val backdropUrl = TmdbApi.imageUrl(item.backdropPath ?: item.posterPath, "w1280", settings)
+        if (backdropUrl.isNotBlank()) {
+            AsyncImage(
+                model = backdropUrl,
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize()
+            )
+        }
         Box(
             modifier = Modifier
-                .fillMaxSize()
+                .matchParentSize()
                 .background(
                     Brush.horizontalGradient(
                         listOf(
@@ -213,7 +239,7 @@ private fun TvHeroBanner(
         )
         Box(
             modifier = Modifier
-                .fillMaxSize()
+                .matchParentSize()
                 .background(
                     Brush.verticalGradient(
                         listOf(Color.Transparent, bg.copy(alpha = 0.45f), bg)
@@ -221,11 +247,28 @@ private fun TvHeroBanner(
                 )
         )
 
+        if (isRefreshing) {
+            Surface(
+                colors = SurfaceDefaults.colors(containerColor = Color.Black.copy(alpha = 0.7f)),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(horizontal = 36.dp, vertical = 20.dp)
+            ) {
+                Text(
+                    text = "Обновление...",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = accent,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+        }
+
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(horizontal = 36.dp, vertical = 22.dp)
-                .fillMaxWidth(0.62f),
+                .padding(horizontal = 36.dp, vertical = 20.dp)
+                .fillMaxWidth(0.65f),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -263,7 +306,7 @@ private fun TvHeroBanner(
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(
-                        text = if (item.mediaType == MediaType.TV) "SERIES" else "MOVIE",
+                        text = if (item.mediaType == MediaType.TV) strings.chipSeries else strings.chipMovies,
                         style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
@@ -289,16 +332,21 @@ private fun TvHeroBanner(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = onOpen) {
+                Button(
+                    onClick = onOpen,
+                    modifier = Modifier.focusRequester(ctaFocusRequester)
+                ) {
                     Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Подробнее / Смотреть")
+                    Text(strings.watchNow)
                 }
                 OutlinedButton(onClick = onToggleCatalogSource) {
-                    Text(settings.catalogSource.uppercase())
+                    Text("Каталог: ${settings.catalogSource.uppercase()}")
                 }
                 OutlinedButton(onClick = onRefresh) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Обновить", modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Обновить")
                 }
             }
         }

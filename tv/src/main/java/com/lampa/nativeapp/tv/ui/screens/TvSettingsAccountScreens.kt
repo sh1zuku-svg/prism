@@ -11,17 +11,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
-import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
@@ -39,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,18 +55,24 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
 import com.lampa.nativeapp.AppContainer
-import com.lampa.nativeapp.tv.BuildConfig
 import com.lampa.nativeapp.data.local.WatchStatsSummary
 import com.lampa.nativeapp.data.model.AccentPalette
 import com.lampa.nativeapp.data.model.AppSettings
 import com.lampa.nativeapp.data.model.CubAccount
 import com.lampa.nativeapp.data.model.DeviceCodeSession
+import com.lampa.nativeapp.data.model.LinkUseMode
 import com.lampa.nativeapp.data.model.ParserType
 import com.lampa.nativeapp.data.model.ResumeMode
 import com.lampa.nativeapp.data.model.TorrentSort
 import com.lampa.nativeapp.data.remote.InstallLaunchResult
+import com.lampa.nativeapp.data.remote.PrismLanServer
 import com.lampa.nativeapp.data.remote.TorrentParserClient
 import com.lampa.nativeapp.data.remote.UpdateCheckResult
+import com.lampa.nativeapp.player.PrismExternalPlayer
+import com.lampa.nativeapp.tv.BuildConfig
+import com.lampa.nativeapp.tv.channels.TvHomeChannelSync
+import com.lampa.nativeapp.tv.remote.TvRemoteBus
+import com.lampa.nativeapp.ui.i18n.LocalStrings
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -74,6 +84,7 @@ fun TvAccountScreen(container: AppContainer) {
     val account by container.settingsRepository.accountFlow.collectAsState(initial = CubAccount())
     val settings by container.settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
     val watchStats by container.repository.observeWatchStats().collectAsState(initial = WatchStatsSummary())
+    val lanRunning by TvRemoteBus.serverRunning.collectAsState()
     val scope = rememberCoroutineScope()
 
     var deviceSession by remember { mutableStateOf<DeviceCodeSession?>(null) }
@@ -81,6 +92,7 @@ fun TvAccountScreen(container: AppContainer) {
     var authStatus by remember { mutableStateOf<String?>(null) }
     var showCodeDialog by remember { mutableStateOf(false) }
     var manualCodeInput by remember { mutableStateOf("") }
+    val localIps = remember { PrismLanServer.localIpv4Addresses() }
 
     LaunchedEffect(deviceSession) {
         val session = deviceSession ?: return@LaunchedEffect
@@ -112,10 +124,13 @@ fun TvAccountScreen(container: AppContainer) {
                     tint = MaterialTheme.colorScheme.primary
                 )
                 Text(
-                    text = "Аккаунт и статистика",
+                    text = "Аккаунт и синхронизация",
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold
                 )
+                if (authBusy) {
+                    CircularProgressIndicator(modifier = Modifier.padding(start = 8.dp))
+                }
             }
         }
 
@@ -150,6 +165,7 @@ fun TvAccountScreen(container: AppContainer) {
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Button(
                                 onClick = {
+                                    if (authBusy) return@Button
                                     scope.launch {
                                         authBusy = true
                                         val synced = container.cubApi.syncBookmarksFromServer()
@@ -162,7 +178,7 @@ fun TvAccountScreen(container: AppContainer) {
                                 }
                             ) {
                                 Icon(Icons.Rounded.Refresh, contentDescription = null)
-                                Spacer(Modifier.padding(horizontal = 4.dp))
+                                Spacer(Modifier.width(6.dp))
                                 Text("Синхронизировать с CUB")
                             }
                             OutlinedButton(
@@ -173,8 +189,8 @@ fun TvAccountScreen(container: AppContainer) {
                                     }
                                 }
                             ) {
-                                Icon(Icons.Rounded.Logout, contentDescription = null)
-                                Spacer(Modifier.padding(horizontal = 4.dp))
+                                Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
                                 Text("Выйти")
                             }
                         }
@@ -232,7 +248,7 @@ fun TvAccountScreen(container: AppContainer) {
                                 }
                             ) {
                                 Icon(Icons.Rounded.QrCode2, contentDescription = null)
-                                Spacer(Modifier.padding(horizontal = 4.dp))
+                                Spacer(Modifier.width(6.dp))
                                 Text(if (deviceSession == null) "Получить TV-код CUB" else "Обновить TV-код")
                             }
                             OutlinedButton(onClick = { showCodeDialog = true }) {
@@ -257,41 +273,84 @@ fun TvAccountScreen(container: AppContainer) {
             }
         }
 
+        // Watch stats wrapped properly in a Column so title & tiles never overlap
         item {
-            Text(
-                text = "Ваша статистика",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(Modifier.height(10.dp))
-            val totalHours = watchStats.totalWatchedMs / 3600000.0
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                TvStatTile(
-                    title = "Время просмотра",
-                    value = String.format(Locale.US, "%.1f ч", totalHours),
-                    modifier = Modifier.weight(1f)
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Ваша статистика",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold
                 )
-                TvStatTile(
-                    title = "Фильмов",
-                    value = watchStats.completedMovies.toString(),
-                    modifier = Modifier.weight(1f)
-                )
-                TvStatTile(
-                    title = "Серий",
-                    value = watchStats.completedEpisodes.toString(),
-                    modifier = Modifier.weight(1f)
-                )
-                TvStatTile(
-                    title = "В закладках",
-                    value = watchStats.bookmarksCount.toString(),
-                    modifier = Modifier.weight(1f)
-                )
+                val totalHours = watchStats.totalWatchedMs / 3600000.0
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    TvStatTile(
+                        title = "Время просмотра",
+                        value = String.format(Locale.US, "%.1f ч", totalHours),
+                        modifier = Modifier.weight(1f)
+                    )
+                    TvStatTile(
+                        title = "Фильмов",
+                        value = watchStats.completedMovies.toString(),
+                        modifier = Modifier.weight(1f)
+                    )
+                    TvStatTile(
+                        title = "Серий",
+                        value = watchStats.completedEpisodes.toString(),
+                        modifier = Modifier.weight(1f)
+                    )
+                    TvStatTile(
+                        title = "В закладках",
+                        value = watchStats.bookmarksCount.toString(),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
 
+        // LAN Sync & Phone Remote status card
+        item {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                colors = SurfaceDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Rounded.Wifi, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Text(
+                            text = "Пульт и Wi-Fi синхронизация с телефона",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    val ipText = if (localIps.isEmpty()) {
+                        "localhost:${PrismLanServer.DEFAULT_HTTP_PORT}"
+                    } else {
+                        localIps.joinToString(", ") { "$it:${PrismLanServer.DEFAULT_HTTP_PORT}" }
+                    }
+                    Text(
+                        text = if (lanRunning) {
+                            "Сервер активен ($ipText). Откройте в Prism на телефоне «Отправить на ТВ» или «Пульт и Wi-Fi синхронизация» — телевизор появится автоматически."
+                        } else {
+                            "LAN-приёмник выключен. Включите его в Настройках для управления с телефона и передачи резервных копий."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (lanRunning) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        // Trackers summary
         item {
             Surface(
                 shape = RoundedCornerShape(16.dp),
@@ -308,7 +367,7 @@ fun TvAccountScreen(container: AppContainer) {
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "Токены можно перенести через резервную копию Prism с телефона или ПК.",
+                        text = "Токены можно перенести с телефона или ПК через Wi-Fi синхронизацию.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -360,12 +419,12 @@ fun TvAccountScreen(container: AppContainer) {
     if (showCodeDialog) {
         AlertDialog(
             onDismissRequest = { showCodeDialog = false },
-            title = { Text("Вход по коду CUB") },
+            title = { androidx.compose.material3.Text("Вход по коду CUB") },
             text = {
                 OutlinedTextField(
                     value = manualCodeInput,
                     onValueChange = { manualCodeInput = it },
-                    label = { Text("6-значный код") },
+                    label = { androidx.compose.material3.Text("6-значный код") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -388,12 +447,12 @@ fun TvAccountScreen(container: AppContainer) {
                         }
                     }
                 ) {
-                    Text("Войти")
+                    androidx.compose.material3.Text("Войти")
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showCodeDialog = false }) {
-                    Text("Отмена")
+                    androidx.compose.material3.Text("Отмена")
                 }
             }
         )
@@ -435,7 +494,10 @@ private fun TvStatTile(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TvSettingsScreen(container: AppContainer) {
+    val context = LocalContext.current
     val settings by container.settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
+    val lanRunning by TvRemoteBus.serverRunning.collectAsState()
+    val strings = LocalStrings.current
     val scope = rememberCoroutineScope()
 
     var showTorrUrlDialog by remember { mutableStateOf(false) }
@@ -446,6 +508,9 @@ fun TvSettingsScreen(container: AppContainer) {
     var updateMessage by remember { mutableStateOf<String?>(null) }
     var downloadingUpdate by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableFloatStateOf(0f) }
+    var channelSyncMessage by remember { mutableStateOf<String?>(null) }
+
+    val localIps = remember { PrismLanServer.localIpv4Addresses() }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -494,7 +559,7 @@ fun TvSettingsScreen(container: AppContainer) {
                 Spacer(Modifier.height(6.dp))
                 Text("Цветовой акцент", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AccentPalette.entries.forEach { palette ->
+                    AccentPalette.entries.filter { it != AccentPalette.DYNAMIC }.forEach { palette ->
                         FilterChip(
                             selected = settings.accentPalette == palette,
                             onClick = {
@@ -536,18 +601,140 @@ fun TvSettingsScreen(container: AppContainer) {
             }
         }
 
+        // Android TV Hardware & Player Features (Stage 4)
+        item {
+            TvSettingsSection(title = "Видео, звук и внешний плеер (Android TV)") {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = settings.afrEnabled,
+                        onClick = {
+                            scope.launch {
+                                container.settingsRepository.updateSettings { it.copy(afrEnabled = !it.afrEnabled) }
+                            }
+                        }
+                    ) {
+                        Text("Auto Frame Rate (AFR): ${if (settings.afrEnabled) "Вкл" else "Выкл"}")
+                    }
+                    FilterChip(
+                        selected = settings.hdmiPassthroughEnabled,
+                        onClick = {
+                            scope.launch {
+                                container.settingsRepository.updateSettings {
+                                    it.copy(hdmiPassthroughEnabled = !it.hdmiPassthroughEnabled)
+                                }
+                            }
+                        }
+                    ) {
+                        Text("HDMI Passthrough (AC-3/DTS): ${if (settings.hdmiPassthroughEnabled) "Вкл" else "Выкл"}")
+                    }
+                    FilterChip(
+                        selected = settings.useExternalPlayer,
+                        onClick = {
+                            scope.launch {
+                                container.settingsRepository.updateSettings {
+                                    it.copy(useExternalPlayer = !it.useExternalPlayer)
+                                }
+                            }
+                        }
+                    ) {
+                        Text("Всегда внешний плеер: ${if (settings.useExternalPlayer) "Вкл" else "Выкл"}")
+                    }
+                }
+
+                Spacer(Modifier.height(4.dp))
+                Text("Предпочитаемый внешний плеер", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PrismExternalPlayer.KNOWN_TV_PLAYERS.forEach { preset ->
+                        FilterChip(
+                            selected = settings.externalPlayerPackage == preset.packageName,
+                            onClick = {
+                                scope.launch {
+                                    container.settingsRepository.updateSettings {
+                                        it.copy(externalPlayerPackage = preset.packageName)
+                                    }
+                                }
+                            }
+                        ) {
+                            Text(preset.label)
+                        }
+                    }
+                }
+            }
+        }
+
+        // TV Channels & LAN Receiver (Stage 4)
+        item {
+            TvSettingsSection(title = "Каналы Android TV и пульт с телефона") {
+                val ipSummary = if (localIps.isEmpty()) {
+                    "порт ${PrismLanServer.DEFAULT_HTTP_PORT}"
+                } else {
+                    localIps.joinToString(", ") { "$it:${PrismLanServer.DEFAULT_HTTP_PORT}" }
+                }
+                Text(
+                    text = if (lanRunning) "LAN-приёмник активен: $ipSummary" else "LAN-приёмник остановлен",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (lanRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = settings.tvLanReceiverEnabled,
+                        onClick = {
+                            scope.launch {
+                                container.settingsRepository.updateSettings {
+                                    it.copy(tvLanReceiverEnabled = !it.tvLanReceiverEnabled)
+                                }
+                            }
+                        }
+                    ) {
+                        Text("LAN-приёмник (8195): ${if (settings.tvLanReceiverEnabled) "Вкл" else "Выкл"}")
+                    }
+                    FilterChip(
+                        selected = settings.tvChannelSyncEnabled,
+                        onClick = {
+                            scope.launch {
+                                container.settingsRepository.updateSettings {
+                                    it.copy(tvChannelSyncEnabled = !it.tvChannelSyncEnabled)
+                                }
+                            }
+                        }
+                    ) {
+                        Text("Канал «Продолжить» на ТВ: ${if (settings.tvChannelSyncEnabled) "Вкл" else "Выкл"}")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                val ok = TvHomeChannelSync.sync(context, container)
+                                channelSyncMessage = if (ok) {
+                                    "Канал главного экрана Android TV обновлён"
+                                } else {
+                                    "Провайдер каналов Android TV не поддерживается на этом устройстве"
+                                }
+                            }
+                        }
+                    ) {
+                        Icon(Icons.Rounded.Tv, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Обновить канал сейчас")
+                    }
+                }
+                channelSyncMessage?.let { msg ->
+                    Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
+
         // TorrServer
         item {
             TvSettingsSection(title = "TorrServer") {
                 Text(
-                    text = "Текущий сервер: ${settings.torrserverUrl.ifBlank { "не настроен" }}",
+                    text = "Текущий сервер: ${settings.activeTorrServerUrl.ifBlank { "не настроен" }}",
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.primary
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = {
-                            torrUrlInput = settings.torrserverUrl
+                            torrUrlInput = settings.activeTorrServerUrl
                             showTorrUrlDialog = true
                         }
                     ) {
@@ -653,9 +840,9 @@ fun TvSettingsScreen(container: AppContainer) {
             }
         }
 
-        // Player & Audio
+        // Playback behavior & Subtitles
         item {
-            TvSettingsSection(title = "Плеер и звук") {
+            TvSettingsSection(title = "Поведение плеера и субтитры") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = settings.nightModeAudio,
@@ -697,11 +884,33 @@ fun TvSettingsScreen(container: AppContainer) {
                     ) {
                         Text("Авто-следующая серия: ${if (settings.autoPlayNextEpisode) "Вкл" else "Выкл"}")
                     }
+                    FilterChip(
+                        selected = settings.subtitlesBackground,
+                        onClick = {
+                            scope.launch {
+                                container.settingsRepository.updateSettings { it.copy(subtitlesBackground = !it.subtitlesBackground) }
+                            }
+                        }
+                    ) {
+                        Text("Подложка субтитров: ${if (settings.subtitlesBackground) "Вкл" else "Выкл"}")
+                    }
                 }
 
                 Spacer(Modifier.height(6.dp))
-                Text("Шаг перемотки и продолжение просмотра", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Размер субтитров, перемотка и продолжение", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(16, 18, 22, 26).forEach { sp ->
+                        FilterChip(
+                            selected = settings.subtitlesSizeSp == sp,
+                            onClick = {
+                                scope.launch {
+                                    container.settingsRepository.updateSettings { it.copy(subtitlesSizeSp = sp) }
+                                }
+                            }
+                        ) {
+                            Text("Шрифт ${sp}sp")
+                        }
+                    }
                     listOf(10, 15, 20, 30).forEach { sec ->
                         FilterChip(
                             selected = settings.rewindSeconds == sec,
@@ -761,7 +970,7 @@ fun TvSettingsScreen(container: AppContainer) {
                         }
                     ) {
                         Icon(Icons.Rounded.SystemUpdate, contentDescription = null)
-                        Spacer(Modifier.padding(horizontal = 4.dp))
+                        Spacer(Modifier.width(6.dp))
                         Text(if (checkingUpdate) "Проверка..." else "Проверить обновления")
                     }
                     if (checkingUpdate) {
@@ -782,12 +991,12 @@ fun TvSettingsScreen(container: AppContainer) {
     if (showTorrUrlDialog) {
         AlertDialog(
             onDismissRequest = { showTorrUrlDialog = false },
-            title = { Text("URL TorrServer") },
+            title = { androidx.compose.material3.Text("URL TorrServer") },
             text = {
                 OutlinedTextField(
                     value = torrUrlInput,
                     onValueChange = { torrUrlInput = it },
-                    label = { Text("Например http://192.168.1.50:8090") },
+                    label = { androidx.compose.material3.Text("Например http://192.168.1.50:8090") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -798,18 +1007,22 @@ fun TvSettingsScreen(container: AppContainer) {
                         val cleaned = torrUrlInput.trim().trimEnd('/')
                         showTorrUrlDialog = false
                         scope.launch {
-                            container.settingsRepository.updateSettings {
-                                it.copy(torrserverUrl = cleaned, activeTorrServerProfileId = "")
+                            container.settingsRepository.updateSettings { cur ->
+                                if (cur.torrserverUseLink == LinkUseMode.TWO) {
+                                    cur.copy(torrserverUrlTwo = cleaned, activeTorrServerProfileId = "")
+                                } else {
+                                    cur.copy(torrserverUrl = cleaned, activeTorrServerProfileId = "")
+                                }
                             }
                         }
                     }
                 ) {
-                    Text("Сохранить")
+                    androidx.compose.material3.Text(strings.save)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showTorrUrlDialog = false }) {
-                    Text("Отмена")
+                    androidx.compose.material3.Text(strings.cancel)
                 }
             }
         )
@@ -819,12 +1032,11 @@ fun TvSettingsScreen(container: AppContainer) {
         val latest = check.latestRelease!!
         AlertDialog(
             onDismissRequest = { if (!downloadingUpdate) updateResult = null },
-            title = { Text("Доступно обновление ${latest.tagName}") },
+            title = { androidx.compose.material3.Text("Доступно обновление ${latest.tagName}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = latest.changelog.ifBlank { latest.title }.take(800),
-                        style = MaterialTheme.typography.bodyMedium
+                    androidx.compose.material3.Text(
+                        text = latest.changelog.ifBlank { latest.title }.take(800)
                     )
                     if (downloadingUpdate) {
                         LinearProgressIndicator(
@@ -863,19 +1075,23 @@ fun TvSettingsScreen(container: AppContainer) {
                         }
                     ) {
                         Icon(Icons.Rounded.CloudDownload, contentDescription = null)
-                        Spacer(Modifier.padding(horizontal = 4.dp))
-                        Text(if (downloadingUpdate) "Скачивание..." else "Установить")
+                        Spacer(Modifier.width(4.dp))
+                        androidx.compose.material3.Text(if (downloadingUpdate) "Скачивание..." else "Установить")
                     }
                 } else {
                     TextButton(onClick = { updateResult = null }) {
                         Icon(Icons.Rounded.CheckCircle, contentDescription = null)
-                        Text("ОК")
+                        androidx.compose.material3.Text("ОК")
                     }
                 }
             },
             dismissButton = {
-                if (!downloadingUpdate) {
-                    TextButton(onClick = { updateResult = null }) { Text("Позже") }
+                TextButton(
+                    onClick = {
+                        if (!downloadingUpdate) updateResult = null
+                    }
+                ) {
+                    androidx.compose.material3.Text(if (downloadingUpdate) "Фоново" else "Позже")
                 }
             }
         )

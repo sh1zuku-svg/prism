@@ -97,6 +97,7 @@ dependencies {
     implementation(libs.androidx.material.icons.extended)
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.tv.material)
+    implementation(libs.androidx.tvprovider)
 
     implementation(libs.coil.compose)
     debugImplementation(libs.androidx.ui.tooling)

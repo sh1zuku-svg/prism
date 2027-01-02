@@ -13,7 +13,7 @@ object TvRoutes {
     const val SETTINGS = "tv_settings"
 
     const val DETAIL = "tv_detail/{mediaType}/{id}"
-    const val TORRENTS = "tv_torrents/{mediaType}/{id}/{title}/{originalTitle}/{year}"
+    const val TORRENTS = "tv_torrents/{mediaType}/{id}/{title}/{originalTitle}/{year}?season={season}&episode={episode}"
     const val PLAYER = "tv_player/{url}/{title}/{cardId}/{mediaType}/{season}/{episode}"
 
     fun detail(mediaType: MediaType, id: Int): String = "tv_detail/${mediaType.apiValue}/$id"
@@ -23,9 +23,11 @@ object TvRoutes {
         id: Int,
         title: String,
         originalTitle: String,
-        year: String
+        year: String,
+        season: Int = 0,
+        episode: Int = 0
     ): String =
-        "tv_torrents/${mediaType.apiValue}/$id/${Uri.encode(title.ifBlank { " " })}/${Uri.encode(originalTitle.ifBlank { " " })}/${Uri.encode(year.ifBlank { " " })}"
+        "tv_torrents/${mediaType.apiValue}/$id/${Uri.encode(title.ifBlank { " " })}/${Uri.encode(originalTitle.ifBlank { " " })}/${Uri.encode(year.ifBlank { " " })}?season=$season&episode=$episode"
 
     fun player(
         streamUrl: String,

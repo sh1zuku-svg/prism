@@ -187,7 +187,13 @@ data class AppSettings(
     // Menu & Home Row Ordering
     val hiddenMenuIds: List<String> = emptyList(),
     val menuOrder: List<String> = defaultMenuOrder(),
-    val homeRowOrder: List<String> = emptyList()
+    val homeRowOrder: List<String> = emptyList(),
+
+    // Android TV Specific
+    val afrEnabled: Boolean = false,
+    val hdmiPassthroughEnabled: Boolean = false,
+    val tvLanReceiverEnabled: Boolean = true,
+    val tvChannelSyncEnabled: Boolean = true
 ) {
     val activeTorrServerProfile: TorrServerProfile?
         get() = torrserverProfiles.firstOrNull { it.id == activeTorrServerProfileId && it.url.isNotBlank() }

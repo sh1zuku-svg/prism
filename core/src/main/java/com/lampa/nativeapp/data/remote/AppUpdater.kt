@@ -201,7 +201,7 @@ class AppUpdater(
                 }
                 val apkAsset = if (assetPrefix.isNotBlank()) {
                     apkAssets.firstOrNull {
-                        it["name"].asStringOrNull().orEmpty().startsWith(assetPrefix, ignoreCase = true)
+                        matchesApkAssetPrefix(it["name"].asStringOrNull().orEmpty(), assetPrefix)
                     } ?: apkAssets.firstOrNull()
                 } else {
                     apkAssets.firstOrNull()
@@ -261,6 +261,15 @@ class AppUpdater(
                 if (va != vb) return va.compareTo(vb)
             }
             return 0
+        }
+
+        fun matchesApkAssetPrefix(assetName: String, assetPrefix: String): Boolean {
+            if (assetPrefix.isBlank()) return true
+            if (assetPrefix.equals("prism-", ignoreCase = true)) {
+                return assetName.startsWith("prism-", ignoreCase = true) &&
+                    !assetName.startsWith("prism-tv-", ignoreCase = true)
+            }
+            return assetName.startsWith(assetPrefix, ignoreCase = true)
         }
 
         private fun normalizeVersionParts(version: String): List<Int> {

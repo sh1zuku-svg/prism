@@ -1,8 +1,11 @@
 package com.lampa.nativeapp.tv
 
-import android.net.Uri
+import android.app.SearchManager
+import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -11,9 +14,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Bookmark
@@ -22,13 +29,20 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MovieFilter
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavType
@@ -37,6 +51,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import androidx.tv.material3.Button
 import androidx.tv.material3.DrawerValue
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
@@ -45,8 +60,12 @@ import androidx.tv.material3.NavigationDrawerItem
 import androidx.tv.material3.Text
 import androidx.tv.material3.rememberDrawerState
 import com.lampa.nativeapp.AppContainer
+import com.lampa.nativeapp.PlaybackEpisodeItem
+import com.lampa.nativeapp.PlaybackQueueContext
 import com.lampa.nativeapp.data.model.AppSettings
 import com.lampa.nativeapp.data.model.MediaType
+import com.lampa.nativeapp.player.PrismExternalPlayer
+import com.lampa.nativeapp.tv.remote.TvRemoteBus
 import com.lampa.nativeapp.tv.ui.navigation.TvRoutes
 import com.lampa.nativeapp.tv.ui.screens.TvAccountScreen
 import com.lampa.nativeapp.tv.ui.screens.TvBookmarksScreen
@@ -67,12 +86,21 @@ private data class TvDrawerItem(
     val icon: ImageVector
 )
 
+private sealed interface TvIntentNavigation {
+    data class OpenDetail(val mediaType: MediaType, val id: Int) : TvIntentNavigation
+    data class OpenSearch(val query: String) : TvIntentNavigation
+    data object OpenHome : TvIntentNavigation
+}
+
 private fun parseMediaType(raw: String?): MediaType =
     if (raw.equals(MediaType.TV.apiValue, ignoreCase = true)) MediaType.TV else MediaType.MOVIE
 
 class TvActivity : ComponentActivity() {
+    private var pendingIntentNav by mutableStateOf<TvIntentNavigation?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handleIncomingIntent(intent)
         val container = (application as TvApplication).container
         setContent {
             val settings by container.settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
@@ -80,19 +108,136 @@ class TvActivity : ComponentActivity() {
                 accentPalette = settings.accentPalette,
                 appLanguage = settings.appLanguage
             ) {
-                PrismTvApp(container = container)
+                PrismTvApp(
+                    container = container,
+                    pendingIntentNav = pendingIntentNav,
+                    onConsumeIntentNav = { pendingIntentNav = null }
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        intent ?: return
+        if (intent.action == Intent.ACTION_SEARCH) {
+            val q = intent.getStringExtra(SearchManager.QUERY)?.trim().orEmpty()
+            if (q.isNotBlank()) {
+                pendingIntentNav = TvIntentNavigation.OpenSearch(q)
+                return
+            }
+        }
+        val uri = intent.data ?: return
+        if (uri.scheme == "prismtv") {
+            val segs = uri.pathSegments.orEmpty()
+            when (uri.host) {
+                "detail" -> {
+                    val mType = parseMediaType(segs.getOrNull(0))
+                    val id = segs.getOrNull(1)?.toIntOrNull() ?: 0
+                    if (id > 0) pendingIntentNav = TvIntentNavigation.OpenDetail(mType, id)
+                }
+                "search" -> {
+                    val q = uri.getQueryParameter("q").orEmpty()
+                    pendingIntentNav = TvIntentNavigation.OpenSearch(q)
+                }
+                "home" -> pendingIntentNav = TvIntentNavigation.OpenHome
             }
         }
     }
 }
 
 @Composable
-private fun PrismTvApp(container: AppContainer) {
+private fun PrismTvApp(
+    container: AppContainer,
+    pendingIntentNav: TvIntentNavigation?,
+    onConsumeIntentNav: () -> Unit
+) {
+    val context = LocalContext.current
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: TvRoutes.HOME
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+
+    val settings by container.settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
+    val installedPlugins by container.repository.observePlugins().collectAsState(initial = emptyList())
+    val activeModal by container.pluginBridge.activeModal.collectAsState()
+    var pendingSearchQuery by remember { mutableStateOf("") }
+
+    // Sync enabled Lampa JS plugins into PluginBridge on TV
+    LaunchedEffect(installedPlugins) {
+        container.pluginBridge.syncPlugins(installedPlugins.filter { it.enabled }.map { it.url })
+    }
+
+    // Listen to LAN /play requests from mobile & plugin notifications
+    LaunchedEffect(Unit) {
+        launch {
+            TvRemoteBus.playRequests.collect { payload ->
+                container.activePlaybackQueue = PlaybackQueueContext(
+                    torrHash = payload.torrHash,
+                    items = listOf(
+                        PlaybackEpisodeItem(
+                            title = payload.title,
+                            streamUrl = payload.url,
+                            season = payload.season,
+                            episode = payload.episode
+                        )
+                    ),
+                    currentIndex = 0
+                )
+                if (settings.useExternalPlayer) {
+                    PrismExternalPlayer.launch(context, payload.url, payload.title, settings)
+                } else {
+                    TvRoutes.player(
+                        streamUrl = payload.url,
+                        title = payload.title,
+                        cardId = payload.cardId,
+                        mediaType = payload.mediaType,
+                        season = payload.season,
+                        episode = payload.episode
+                    )?.let { route ->
+                        navController.navigate(route) {
+                            launchSingleTop = true
+                        }
+                    }
+                }
+            }
+        }
+        launch {
+            container.pluginBridge.notifications.collect { msg ->
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    // Handle Android TV Home Channel & Voice Search deep links
+    LaunchedEffect(pendingIntentNav) {
+        val nav = pendingIntentNav ?: return@LaunchedEffect
+        onConsumeIntentNav()
+        when (nav) {
+            is TvIntentNavigation.OpenDetail -> {
+                navController.navigate(TvRoutes.detail(nav.mediaType, nav.id))
+            }
+            is TvIntentNavigation.OpenSearch -> {
+                pendingSearchQuery = nav.query
+                navController.navigate(TvRoutes.SEARCH) {
+                    popUpTo(TvRoutes.HOME) { saveState = true }
+                    launchSingleTop = true
+                }
+            }
+            TvIntentNavigation.OpenHome -> {
+                navController.navigate(TvRoutes.HOME) {
+                    popUpTo(TvRoutes.HOME) { inclusive = false }
+                    launchSingleTop = true
+                }
+            }
+        }
+    }
 
     val topLevelItems = listOf(
         TvDrawerItem(TvRoutes.HOME, "Главная", Icons.Rounded.Home),
@@ -104,6 +249,10 @@ private fun PrismTvApp(container: AppContainer) {
         TvDrawerItem(TvRoutes.SETTINGS, "Настройки", Icons.Rounded.Settings)
     )
     val showDrawer = topLevelItems.any { it.route == currentRoute }
+
+    BackHandler(enabled = showDrawer && drawerState.currentValue == DrawerValue.Open) {
+        scope.launch { drawerState.setValue(DrawerValue.Closed) }
+    }
 
     val navigateToTopLevel: (String) -> Unit = { route ->
         scope.launch { drawerState.setValue(DrawerValue.Closed) }
@@ -136,6 +285,8 @@ private fun PrismTvApp(container: AppContainer) {
                 composable(TvRoutes.SEARCH) {
                     TvSearchScreen(
                         container = container,
+                        initialQuery = pendingSearchQuery,
+                        onConsumeInitialQuery = { pendingSearchQuery = "" },
                         onOpenDetail = { mType, itemId ->
                             navController.navigate(TvRoutes.detail(mType, itemId))
                         },
@@ -188,15 +339,20 @@ private fun PrismTvApp(container: AppContainer) {
                         mediaType = mediaType,
                         id = id,
                         container = container,
+                        onBack = { navController.popBackStack() },
                         onOpenDetail = { mType, itemId ->
                             navController.navigate(TvRoutes.detail(mType, itemId))
                         },
-                        onOpenTorrents = { mType, itemId, t, orig, yr ->
-                            navController.navigate(TvRoutes.torrents(mType, itemId, t, orig, yr))
+                        onOpenTorrents = { mType, itemId, t, orig, yr, s, e ->
+                            navController.navigate(TvRoutes.torrents(mType, itemId, t, orig, yr, s, e))
                         },
                         onPlayStream = { streamUrl, playTitle, cId, mType, s, e ->
-                            TvRoutes.player(streamUrl, playTitle, cId, mType, s, e)?.let { route ->
-                                navController.navigate(route)
+                            if (settings.useExternalPlayer) {
+                                PrismExternalPlayer.launch(context, streamUrl, playTitle, settings)
+                            } else {
+                                TvRoutes.player(streamUrl, playTitle, cId, mType, s, e)?.let { route ->
+                                    navController.navigate(route)
+                                }
                             }
                         }
                     )
@@ -209,21 +365,28 @@ private fun PrismTvApp(container: AppContainer) {
                         navArgument("id") { type = NavType.IntType },
                         navArgument("title") { type = NavType.StringType },
                         navArgument("originalTitle") { type = NavType.StringType },
-                        navArgument("year") { type = NavType.StringType }
+                        navArgument("year") { type = NavType.StringType },
+                        navArgument("season") { type = NavType.IntType; defaultValue = 0 },
+                        navArgument("episode") { type = NavType.IntType; defaultValue = 0 }
                     )
                 ) { entry ->
                     val mediaType = parseMediaType(entry.arguments?.getString("mediaType"))
                     val id = entry.arguments?.getInt("id") ?: 0
-                    val title = Uri.decode(entry.arguments?.getString("title").orEmpty()).trim()
-                    val originalTitle = Uri.decode(entry.arguments?.getString("originalTitle").orEmpty()).trim()
-                    val year = Uri.decode(entry.arguments?.getString("year").orEmpty()).trim()
+                    val title = entry.arguments?.getString("title").orEmpty().trim()
+                    val originalTitle = entry.arguments?.getString("originalTitle").orEmpty().trim()
+                    val year = entry.arguments?.getString("year").orEmpty().trim()
+                    val targetSeason = entry.arguments?.getInt("season") ?: 0
+                    val targetEpisode = entry.arguments?.getInt("episode") ?: 0
                     TvTorrentsScreen(
                         mediaType = mediaType,
                         cardId = id,
                         title = title,
                         originalTitle = originalTitle,
                         year = year,
+                        targetSeason = targetSeason,
+                        targetEpisode = targetEpisode,
                         container = container,
+                        onBack = { navController.popBackStack() },
                         onPlayStream = { streamUrl, playTitle, cId, mType, s, e ->
                             TvRoutes.player(streamUrl, playTitle, cId, mType, s, e)?.let { route ->
                                 navController.navigate(route)
@@ -243,8 +406,8 @@ private fun PrismTvApp(container: AppContainer) {
                         navArgument("episode") { type = NavType.IntType }
                     )
                 ) { entry ->
-                    val url = Uri.decode(entry.arguments?.getString("url").orEmpty())
-                    val epTitle = Uri.decode(entry.arguments?.getString("title").orEmpty())
+                    val url = entry.arguments?.getString("url").orEmpty()
+                    val epTitle = entry.arguments?.getString("title").orEmpty()
                     val cardId = entry.arguments?.getInt("cardId") ?: 0
                     val mediaType = parseMediaType(entry.arguments?.getString("mediaType"))
                     val season = entry.arguments?.getInt("season") ?: 0
@@ -303,5 +466,37 @@ private fun PrismTvApp(container: AppContainer) {
         )
     } else {
         navContent()
+    }
+
+    activeModal?.let { modal ->
+        AlertDialog(
+            onDismissRequest = { container.pluginBridge.dismissModal(modal.modalId) },
+            title = { androidx.compose.material3.Text(modal.title) },
+            text = {
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 340.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (modal.message.isNotBlank()) {
+                        item { androidx.compose.material3.Text(modal.message) }
+                    }
+                    items(modal.options.filter { !it.isSeparator }) { opt ->
+                        Button(
+                            onClick = { container.pluginBridge.selectModalItem(modal.modalId, opt.index) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                if (opt.subtitle.isNotBlank()) "${opt.title} • ${opt.subtitle}" else opt.title
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { container.pluginBridge.dismissModal(modal.modalId) }) {
+                    androidx.compose.material3.Text("Закрыть")
+                }
+            }
+        )
     }
 }

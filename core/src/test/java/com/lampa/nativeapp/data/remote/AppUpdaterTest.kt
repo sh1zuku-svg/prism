@@ -137,4 +137,37 @@ class AppUpdaterTest {
         val mobileRelease = AppUpdater.parseReleasesJson(sampleJson, json, assetPrefix = "prism-mobile-").single()
         assertEquals("prism-mobile-v2.0.0.apk", mobileRelease.apkName)
     }
+
+    @Test
+    fun `parseReleasesJson distinguishes prism- mobile asset from prism-tv- asset`() {
+        val sampleJson = """
+            [
+              {
+                "tag_name": "v1.7.0",
+                "name": "Prism v1.7.0",
+                "draft": false,
+                "prerelease": false,
+                "body": "Dual APK",
+                "assets": [
+                  {
+                    "name": "prism-tv-v1.7.0.apk",
+                    "size": 15000000,
+                    "browser_download_url": "https://example.com/prism-tv-v1.7.0.apk"
+                  },
+                  {
+                    "name": "prism-v1.7.0.apk",
+                    "size": 14000000,
+                    "browser_download_url": "https://example.com/prism-v1.7.0.apk"
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+
+        val mobile = AppUpdater.parseReleasesJson(sampleJson, json, assetPrefix = "prism-").single()
+        assertEquals("prism-v1.7.0.apk", mobile.apkName)
+
+        val tv = AppUpdater.parseReleasesJson(sampleJson, json, assetPrefix = "prism-tv-").single()
+        assertEquals("prism-tv-v1.7.0.apk", tv.apkName)
+    }
 }

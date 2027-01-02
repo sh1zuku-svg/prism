@@ -37,19 +37,24 @@ jobs:
             echo "LAMPA_KEYSTORE_PATH=${RUNNER_TEMP}/lampa-signing.jks" >> "$GITHUB_ENV"
           fi
 
-      - name: Build Release APK
+      - name: Build Release APKs
         env:
           LAMPA_KEYSTORE_PASSWORD: ${{ secrets.LAMPA_KEYSTORE_PASSWORD }}
           LAMPA_KEY_ALIAS: ${{ secrets.LAMPA_KEY_ALIAS }}
           LAMPA_KEY_PASSWORD: ${{ secrets.LAMPA_KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease
+        run: ./gradlew :app:assembleRelease :tv:assembleRelease
 
-      - name: Prepare Release APK
+      - name: Prepare Release APKs
         run: |
           if [ -f app/build/outputs/apk/release/app-release.apk ]; then
             cp app/build/outputs/apk/release/app-release.apk "prism-${GITHUB_REF_NAME}.apk"
           else
             cp app/build/outputs/apk/release/app-release-unsigned.apk "prism-${GITHUB_REF_NAME}.apk"
+          fi
+          if [ -f tv/build/outputs/apk/release/tv-release.apk ]; then
+            cp tv/build/outputs/apk/release/tv-release.apk "prism-tv-${GITHUB_REF_NAME}.apk"
+          else
+            cp tv/build/outputs/apk/release/tv-release-unsigned.apk "prism-tv-${GITHUB_REF_NAME}.apk"
           fi
 
       - name: Extract Release Notes
@@ -78,15 +83,17 @@ jobs:
           print("")
           print("---")
           print("### Installation / Встановлення / Установка")
-          print(f"- **EN:** Download `prism-{tag}.apk` below (or update directly inside Prism via *Settings → Updates*). Android 7.0+ required.")
-          print(f"- **UK:** Завантажте `prism-{tag}.apk` нижче (або оновіться прямо в застосунку через *Налаштування → Оновлення*). Потрібен Android 7.0+.")
-          print(f"- **RU:** Скачайте `prism-{tag}.apk` ниже (или обновитесь прямо в приложении через *Настройки → Обновления*). Требуется Android 7.0+.")
+          print(f"- **Phone / Tablet (Mobile):** `prism-{tag}.apk` (Android 7.0+)")
+          print(f"- **Android TV / Google TV:** `prism-tv-{tag}.apk` (Android TV 7.0+, Leanback)")
+          print(f"- **In-app Updates:** *Settings → Updates* automatically selects the right APK for your device.")
           PY
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" "prism-${GITHUB_REF_NAME}.apk" \
+          gh release create "${GITHUB_REF_NAME}" \
+            "prism-${GITHUB_REF_NAME}.apk" \
+            "prism-tv-${GITHUB_REF_NAME}.apk" \
             --title "Prism ${GITHUB_REF_NAME}" \
             --notes-file release_notes.md

@@ -65,7 +65,13 @@ fun PrismTvTheme(
         surface = tvColors.surface,
         onSurface = tvColors.onSurface,
         surfaceVariant = tvColors.surfaceVariant,
-        onSurfaceVariant = tvColors.onSurfaceVariant
+        onSurfaceVariant = tvColors.onSurfaceVariant,
+        surfaceContainerLowest = Color(0xFF0B0C10),
+        surfaceContainerLow = Color(0xFF11131A),
+        surfaceContainer = Color(0xFF151822),
+        surfaceContainerHigh = Color(0xFF1D202B),
+        surfaceContainerHighest = Color(0xFF252936),
+        outline = Color(0xFF3B3F4F)
     )
 
     CompositionLocalProvider(LocalStrings provides strings) {

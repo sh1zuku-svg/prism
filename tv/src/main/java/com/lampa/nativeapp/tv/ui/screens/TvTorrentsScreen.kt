@@ -1,5 +1,6 @@
 package com.lampa.nativeapp.tv.ui.screens
 
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,12 +16,15 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -33,7 +37,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -61,6 +68,7 @@ import com.lampa.nativeapp.data.remote.TmdbApi
 import com.lampa.nativeapp.data.remote.TorrServerClient
 import com.lampa.nativeapp.data.remote.TorrentParserClient
 import com.lampa.nativeapp.data.remote.TorrentTitleParser
+import com.lampa.nativeapp.player.PrismExternalPlayer
 import com.lampa.nativeapp.tv.ui.components.TvLoadingCenter
 import com.lampa.nativeapp.ui.i18n.LocalStrings
 import com.lampa.nativeapp.ui.state.TorrentFilterEngine
@@ -77,9 +85,13 @@ fun TvTorrentsScreen(
     title: String,
     originalTitle: String,
     year: String,
+    targetSeason: Int = 0,
+    targetEpisode: Int = 0,
     container: AppContainer,
+    onBack: () -> Unit,
     onPlayStream: (streamUrl: String, playTitle: String, cardId: Int, mediaType: MediaType, season: Int, episode: Int) -> Unit
 ) {
+    val context = LocalContext.current
     val settings by container.settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
     val strings = LocalStrings.current
     val scope = rememberCoroutineScope()
@@ -96,46 +108,48 @@ fun TvTorrentsScreen(
     }
 
     var rawResults by remember { mutableStateOf<List<TorrentResult>>(emptyList()) }
-    var filterState by remember { mutableStateOf(TorrentFilterState()) }
-    var defaultsApplied by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    var addJob by remember { mutableStateOf<Job?>(null) }
+    var filterState by remember(settings.defaultTorrentSort, settings.hideCamRipTorrents) {
+        mutableStateOf(
+            TorrentFilterState(
+                sort = settings.defaultTorrentSort,
+                hideCamRip = settings.hideCamRipTorrents
+            )
+        )
+    }
+
     var addingTitle by remember { mutableStateOf<String?>(null) }
     var addingStats by remember { mutableStateOf<TorrServerClient.TorrServerLiveStats?>(null) }
     var addingElapsedSec by remember { mutableIntStateOf(0) }
     var activeTorrTorrent by remember { mutableStateOf<TorrServerTorrent?>(null) }
     var torrError by remember { mutableStateOf<String?>(null) }
+    var addJob by remember { mutableStateOf<Job?>(null) }
 
-    LaunchedEffect(settings.defaultTorrentSort, settings.hideCamRipTorrents) {
-        if (!defaultsApplied) {
-            filterState = filterState.copy(
-                sort = settings.defaultTorrentSort,
-                hideCamRip = settings.hideCamRipTorrents
-            )
-            defaultsApplied = true
-        }
-    }
+    val filePickerFocus = remember { FocusRequester() }
 
     fun runSearch() {
+        loading = true
+        errorMessage = null
         scope.launch {
-            loading = true
-            errorMessage = null
-            when (val res = container.torrentParser.search(searchQuery, movieItem)) {
-                is TorrentParserClient.SearchOutcome.Success -> rawResults = res.results
+            when (val outcome = container.torrentParser.search(
+                query = searchQuery,
+                movie = movieItem
+            )) {
+                is TorrentParserClient.SearchOutcome.Success -> {
+                    rawResults = outcome.results
+                    loading = false
+                }
                 is TorrentParserClient.SearchOutcome.Error -> {
-                    rawResults = emptyList()
-                    errorMessage = res.message
+                    errorMessage = outcome.message
+                    loading = false
                 }
             }
-            loading = false
         }
     }
 
-    LaunchedEffect(searchQuery) {
-        runSearch()
-    }
+    LaunchedEffect(searchQuery) { runSearch() }
 
     val preferredVoicesLower = remember(settings.preferredTorrentVoices) {
         TorrentFilterEngine.normalizePreferredVoices(settings.preferredTorrentVoices)
@@ -144,14 +158,20 @@ fun TvTorrentsScreen(
         TorrentFilterEngine.filterAndSort(rawResults, filterState, settings.preferredTorrentVoices)
     }
 
-    suspend fun playResolvedFile(torr: TorrServerTorrent, file: TorrServerFileStat) {
+    suspend fun playResolvedFile(
+        torr: TorrServerTorrent,
+        file: TorrServerFileStat,
+        forceExternal: Boolean = false
+    ) {
         val streamUrl = container.torrServer.buildStreamUrl(torr.hash, file)
+        val effSeason = if (mediaType == MediaType.TV) (file.season ?: 1) else 0
+        val effEpisode = if (mediaType == MediaType.TV) (file.episode ?: 0) else 0
         val queueItems = torr.files.map { f ->
             PlaybackEpisodeItem(
                 title = f.displayTitle,
                 streamUrl = container.torrServer.buildStreamUrl(torr.hash, f),
-                season = f.season ?: 1,
-                episode = f.episode ?: 0,
+                season = if (mediaType == MediaType.TV) (f.season ?: 1) else 0,
+                episode = if (mediaType == MediaType.TV) (f.episode ?: 0) else 0,
                 fileIndex = f.id
             )
         }
@@ -165,17 +185,36 @@ fun TvTorrentsScreen(
             container.repository.addToHistory(movieItem)
         }
         activeTorrTorrent = null
+        val displayTitle = "${torr.title.removePrefix("[LAMPA] ").trim()} — ${file.displayTitle}"
+
+        if (forceExternal || settings.useExternalPlayer) {
+            val launched = PrismExternalPlayer.launch(
+                context = context,
+                streamUrl = streamUrl,
+                title = displayTitle,
+                settings = settings
+            )
+            launched.onFailure {
+                Toast.makeText(context, "Не найден внешний видеоплеер", Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+
         onPlayStream(
             streamUrl,
-            "${torr.title.removePrefix("[LAMPA] ").trim()} — ${file.displayTitle}",
+            displayTitle,
             cardId,
             mediaType,
-            file.season ?: 1,
-            file.episode ?: 0
+            effSeason,
+            effEpisode
         )
     }
 
     fun onTorrentSelected(torrent: TorrentResult) {
+        if (settings.activeTorrServerUrl.isBlank()) {
+            torrError = "TorrServer URL не задан — укажите его в Настройках Prism TV"
+            return
+        }
         scope.launch { container.repository.markTorrentViewed(torrent.hash) }
         val magnetOrLink = torrent.magnetUri.ifBlank { torrent.link }
         if (magnetOrLink.isBlank()) {
@@ -197,7 +236,7 @@ fun TvTorrentsScreen(
             val res = container.torrServer.addAndWaitForFiles(
                 title = title.ifBlank { torrent.title },
                 magnetOrLink = magnetOrLink,
-                posterUrl = TmdbApi.imageUrl(movieItem?.posterPath, "w342", settings).orEmpty(),
+                posterUrl = TmdbApi.imageUrl(movieItem?.posterPath, "w342", settings),
                 movie = movieItem,
                 onProgress = { st -> addingStats = st }
             )
@@ -206,6 +245,15 @@ fun TvTorrentsScreen(
             res.onSuccess { torr ->
                 if (torr.files.size == 1) {
                     playResolvedFile(torr, torr.files.first())
+                } else if (targetSeason > 0 && targetEpisode > 0) {
+                    val matched = torr.files.firstOrNull {
+                        it.season == targetSeason && it.episode == targetEpisode
+                    }
+                    if (matched != null) {
+                        playResolvedFile(torr, matched)
+                    } else {
+                        activeTorrTorrent = torr
+                    }
                 } else {
                     activeTorrTorrent = torr
                 }
@@ -226,19 +274,31 @@ fun TvTorrentsScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
-                Text(
-                    text = "Торренты: $searchQuery",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "Найдено: ${filtered.size} / ${rawResults.size} • TorrServer: ${settings.activeTorrServerUrl}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                OutlinedButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back)
+                }
+                Column {
+                    val epSuffix = if (targetSeason > 0 && targetEpisode > 0) {
+                        " (S%02dE%02d)".format(targetSeason, targetEpisode)
+                    } else ""
+                    Text(
+                        text = "Торренты: $searchQuery$epSuffix",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Найдено: ${filtered.size} / ${rawResults.size} • TorrServer: ${settings.activeTorrServerUrl.ifBlank { "не задан" }}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
             OutlinedButton(onClick = { runSearch() }) {
                 Text(strings.retry)
@@ -252,12 +312,8 @@ fun TvTorrentsScreen(
             FilterChip(
                 selected = true,
                 onClick = {
-                    val next = when (filterState.sort) {
-                        TorrentSort.POPULAR -> TorrentSort.SEEDERS
-                        TorrentSort.SEEDERS -> TorrentSort.SIZE
-                        TorrentSort.SIZE -> TorrentSort.POPULAR
-                        else -> TorrentSort.POPULAR
-                    }
+                    val allSorts = TorrentSort.entries
+                    val next = allSorts[(allSorts.indexOf(filterState.sort) + 1) % allSorts.size]
                     filterState = filterState.copy(sort = next)
                 }
             ) {
@@ -269,6 +325,15 @@ fun TvTorrentsScreen(
                 onClick = { filterState = filterState.copy(hideCamRip = !filterState.hideCamRip) }
             ) {
                 Text("Без CAMRip")
+            }
+
+            FilterChip(
+                selected = filterState.hdr == true,
+                onClick = {
+                    filterState = filterState.copy(hdr = if (filterState.hdr == true) null else true)
+                }
+            ) {
+                Text("HDR")
             }
 
             listOf("4k", "1080p", "720p").forEach { q ->
@@ -295,7 +360,10 @@ fun TvTorrentsScreen(
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(errorMessage.orEmpty(), color = Color(0xFFFF8A80))
-                        Button(onClick = { runSearch() }) { Text(strings.retry) }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(onClick = { runSearch() }) { Text(strings.retry) }
+                            OutlinedButton(onClick = onBack) { Text(strings.back) }
+                        }
                     }
                 }
             }
@@ -310,10 +378,11 @@ fun TvTorrentsScreen(
                     contentPadding = PaddingValues(bottom = 28.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(filtered, key = { "${it.hash}_${it.tracker}_${it.title}" }) { t ->
+                    itemsIndexed(filtered, key = { idx, it -> "${idx}_${it.hash}_${it.tracker}" }) { _, t ->
                         val isPref = TorrentFilterEngine.isPreferredVoice(t, preferredVoicesLower)
                         Card(
                             onClick = { onTorrentSelected(t) },
+                            shape = CardDefaults.shape(RoundedCornerShape(12.dp)),
                             scale = CardDefaults.scale(focusedScale = 1.02f),
                             border = CardDefaults.border(
                                 focusedBorder = Border(
@@ -385,6 +454,12 @@ fun TvTorrentsScreen(
                         androidx.compose.material3.Text("Добавление торрента (${addingElapsedSec}с)...")
                     }
                     addingStats?.let { st ->
+                        if (st.preloadSize > 0L) {
+                            LinearProgressIndicator(
+                                progress = { st.preloadFraction },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                         androidx.compose.material3.Text(
                             "Пиры: ${st.activePeers}/${st.totalPeers} • ↓ ${TorrentTitleParser.formatBytes(st.downloadSpeedBytesPerSec)}/с"
                         )
@@ -401,6 +476,9 @@ fun TvTorrentsScreen(
     }
 
     activeTorrTorrent?.let { torr ->
+        LaunchedEffect(torr.hash) {
+            runCatching { filePickerFocus.requestFocus() }
+        }
         AlertDialog(
             onDismissRequest = { activeTorrTorrent = null },
             title = { androidx.compose.material3.Text("Выберите серию / файл (${torr.files.size})") },
@@ -409,16 +487,31 @@ fun TvTorrentsScreen(
                     modifier = Modifier.heightIn(max = 360.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(torr.files, key = { it.id }) { file ->
-                        Button(
-                            onClick = { scope.launch { playResolvedFile(torr, file) } },
-                            modifier = Modifier.fillMaxWidth()
+                    itemsIndexed(torr.files, key = { idx, f -> "${idx}_${f.id}" }) { index, file ->
+                        val isTarget = targetSeason > 0 && targetEpisode > 0 &&
+                            file.season == targetSeason && file.episode == targetEpisode
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                "${file.displayTitle} (${TorrentTitleParser.formatBytes(file.lengthBytes)})",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Button(
+                                onClick = { scope.launch { playResolvedFile(torr, file) } },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .then(if (index == 0) Modifier.focusRequester(filePickerFocus) else Modifier)
+                            ) {
+                                Text(
+                                    "${if (isTarget) "★ " else ""}${file.displayTitle} (${TorrentTitleParser.formatBytes(file.lengthBytes)})",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            OutlinedButton(onClick = {
+                                scope.launch { playResolvedFile(torr, file, forceExternal = true) }
+                            }) {
+                                Icon(Icons.Rounded.OpenInNew, contentDescription = "Внешний плеер")
+                            }
                         }
                     }
                 }

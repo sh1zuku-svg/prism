@@ -53,7 +53,7 @@ fun TvMediaCard(
     val accent = MaterialTheme.colorScheme.primary
     Column(
         modifier = modifier.width(156.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Card(
             onClick = onClick,
@@ -71,13 +71,25 @@ fun TvMediaCard(
                 .aspectRatio(2f / 3f)
                 .onFocusChanged { if (it.isFocused) onFocused?.invoke() }
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                AsyncImage(
-                    model = TmdbApi.imageUrl(item.posterPath, settings.posterSize.ifBlank { "w342" }, settings),
-                    contentDescription = item.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                androidx.tv.material3.Text(
+                    text = item.title.take(1).uppercase(),
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                    fontWeight = FontWeight.Bold
                 )
+                val posterUrl = TmdbApi.imageUrl(item.posterPath, settings.posterSize.ifBlank { "w342" }, settings)
+                if (posterUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = posterUrl,
+                        contentDescription = item.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -157,7 +169,7 @@ fun TvCarouselRow(
     if (row.items.isEmpty()) return
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
             text = row.title,
@@ -167,8 +179,8 @@ fun TvCarouselRow(
             modifier = Modifier.padding(horizontal = 36.dp)
         )
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 36.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
+            contentPadding = PaddingValues(horizontal = 36.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             items(row.items, key = { "${row.id}_${it.mediaType}_${it.id}" }) { item ->
                 TvMediaCard(

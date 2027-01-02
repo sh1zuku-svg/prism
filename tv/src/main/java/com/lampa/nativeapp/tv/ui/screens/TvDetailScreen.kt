@@ -1,5 +1,7 @@
 package com.lampa.nativeapp.tv.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,11 +26,20 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Theaters
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.WatchLater
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -40,6 +52,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -82,15 +96,15 @@ fun TvDetailScreen(
     mediaType: MediaType,
     id: Int,
     container: AppContainer,
+    onBack: () -> Unit,
     onOpenDetail: (MediaType, Int) -> Unit,
-    onOpenTorrents: (MediaType, Int, String, String, String) -> Unit,
+    onOpenTorrents: (MediaType, Int, String, String, String, Int, Int) -> Unit,
     onPlayStream: (streamUrl: String, title: String, cardId: Int, mediaType: MediaType, season: Int, episode: Int) -> Unit
 ) {
     val context = LocalContext.current
     val settings by container.settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
     val activeBookmarks by container.repository.observeCardBookmarkTypes(id).collectAsState(initial = emptySet())
     val allPluginActions by container.pluginBridge.cardActionsByKey.collectAsState()
-    val pluginStreams by container.pluginBridge.playRequests.collectAsState(initial = null)
     val strings = LocalStrings.current
     val scope = rememberCoroutineScope()
 
@@ -102,8 +116,15 @@ fun TvDetailScreen(
     var episodes by remember { mutableStateOf<List<EpisodeInfo>>(emptyList()) }
     var loadingEpisodes by remember { mutableStateOf(false) }
     var seasonJob by remember { mutableStateOf<Job?>(null) }
+    var reloadNonce by remember { mutableIntStateOf(0) }
+    var showTrailersDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(mediaType, id) {
+    val watchFocusRequester = remember { FocusRequester() }
+    val retryFocusRequester = remember { FocusRequester() }
+    var requestedInitialFocus by remember { mutableStateOf(false) }
+
+    LaunchedEffect(mediaType, id, reloadNonce) {
+        requestedInitialFocus = false
         detailLoader.load(mediaType, id)
     }
 
@@ -111,20 +132,32 @@ fun TvDetailScreen(
         val loaded = detailState.detail ?: return@LaunchedEffect
         episodes = loaded.episodes
         selectedSeason = loaded.seasons.firstOrNull()?.seasonNumber ?: 1
+        if (!requestedInitialFocus) {
+            requestedInitialFocus = true
+            runCatching { watchFocusRequester.requestFocus() }
+        }
     }
 
-    LaunchedEffect(pluginStreams) {
-        val ev = pluginStreams ?: return@LaunchedEffect
-        if (ev.url.isNotBlank() && d != null) {
-            val qItems = ev.playlist.ifEmpty {
-                listOf(PlaybackEpisodeItem(ev.title.ifBlank { d.item.title }, ev.url, 0, 0))
+    LaunchedEffect(detailState.isLoading, d) {
+        if (!detailState.isLoading && d == null) {
+            runCatching { retryFocusRequester.requestFocus() }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        container.pluginBridge.playRequests.collect { ev ->
+            val loaded = detailState.detail ?: return@collect
+            if (ev.url.isNotBlank()) {
+                val qItems = ev.playlist.ifEmpty {
+                    listOf(PlaybackEpisodeItem(ev.title.ifBlank { loaded.item.title }, ev.url, 0, 0))
+                }
+                container.activePlaybackQueue = PlaybackQueueContext(
+                    torrHash = "",
+                    items = qItems,
+                    currentIndex = 0
+                )
+                onPlayStream(ev.url, ev.title.ifBlank { loaded.item.title }, loaded.item.id, loaded.item.mediaType, 0, 0)
             }
-            container.activePlaybackQueue = PlaybackQueueContext(
-                torrHash = "",
-                items = qItems,
-                currentIndex = 0
-            )
-            onPlayStream(ev.url, ev.title.ifBlank { d.item.title }, d.item.id, d.item.mediaType, 0, 0)
         }
     }
 
@@ -135,7 +168,51 @@ fun TvDetailScreen(
 
     if (d == null) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(strings.noConnection)
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(strings.noConnection, style = MaterialTheme.typography.headlineSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(
+                        onClick = { reloadNonce++ },
+                        modifier = Modifier.focusRequester(retryFocusRequester)
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.retry)
+                    }
+                    OutlinedButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.back)
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    if (d.isAdultBlocked || d.isLgbtBlocked) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = if (d.isAdultBlocked) {
+                        "Контент 18+ скрыт настройками профиля"
+                    } else {
+                        "Контент ограничен фильтрами профиля"
+                    },
+                    style = MaterialTheme.typography.headlineSmall
+                )
+                Button(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text(strings.back)
+                }
+            }
         }
         return
     }
@@ -144,29 +221,30 @@ fun TvDetailScreen(
     val pluginActions = allPluginActions[cardKey].orEmpty()
     val bg = MaterialTheme.colorScheme.background
     val accent = MaterialTheme.colorScheme.primary
-    val isBookmarked = BookmarkType.BOOK in activeBookmarks
-    val isWatchLater = BookmarkType.WATCH_LATER in activeBookmarks
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 40.dp),
-        verticalArrangement = Arrangement.spacedBy(24.dp)
+        verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
         item("tv_detail_hero") {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(410.dp)
+                    .heightIn(min = 360.dp, max = 420.dp)
             ) {
-                AsyncImage(
-                    model = TmdbApi.imageUrl(d.item.backdropPath ?: d.item.posterPath, "w1280", settings),
-                    contentDescription = d.item.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
+                val backdropUrl = TmdbApi.imageUrl(d.item.backdropPath ?: d.item.posterPath, "w1280", settings)
+                if (backdropUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = backdropUrl,
+                        contentDescription = d.item.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.matchParentSize()
+                    )
+                }
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .matchParentSize()
                         .background(
                             Brush.horizontalGradient(
                                 listOf(bg.copy(alpha = 0.96f), bg.copy(alpha = 0.78f), bg.copy(alpha = 0.35f))
@@ -175,27 +253,42 @@ fun TvDetailScreen(
                 )
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .matchParentSize()
                         .background(Brush.verticalGradient(listOf(Color.Transparent, bg)))
                 )
 
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(horizontal = 36.dp, vertical = 24.dp)
+                        .padding(horizontal = 36.dp, vertical = 22.dp)
                         .fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(28.dp),
+                    horizontalArrangement = Arrangement.spacedBy(26.dp),
                     verticalAlignment = Alignment.Bottom
                 ) {
-                    AsyncImage(
-                        model = TmdbApi.imageUrl(d.item.posterPath, "w342", settings),
-                        contentDescription = d.item.title,
-                        contentScale = ContentScale.Crop,
+                    Box(
                         modifier = Modifier
-                            .width(185.dp)
+                            .width(178.dp)
                             .aspectRatio(2f / 3f)
                             .clip(RoundedCornerShape(14.dp))
-                    )
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Movie,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                            modifier = Modifier.size(44.dp)
+                        )
+                        val posterUrl = TmdbApi.imageUrl(d.item.posterPath, "w342", settings)
+                        if (posterUrl.isNotBlank()) {
+                            AsyncImage(
+                                model = posterUrl,
+                                contentDescription = d.item.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
 
                     Column(
                         modifier = Modifier.weight(1f),
@@ -255,50 +348,60 @@ fun TvDetailScreen(
                         }
 
                         FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Button(onClick = {
-                                onOpenTorrents(
-                                    mediaType,
-                                    d.item.id,
-                                    d.item.title,
-                                    d.item.originalTitle,
-                                    d.item.year
-                                )
-                            }) {
+                            Button(
+                                onClick = {
+                                    onOpenTorrents(
+                                        mediaType,
+                                        d.item.id,
+                                        d.item.title,
+                                        d.item.originalTitle,
+                                        d.item.year,
+                                        0,
+                                        0
+                                    )
+                                },
+                                modifier = Modifier.focusRequester(watchFocusRequester)
+                            ) {
                                 Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Торренты / Смотреть")
+                                Text(strings.watchTorrents)
                             }
 
-                            OutlinedButton(onClick = {
-                                scope.launch {
-                                    container.repository.toggleBookmark(BookmarkType.BOOK, d.item)
-                                    Toast.makeText(
-                                        context,
-                                        if (isBookmarked) "Удалено из избранного" else "Добавлено в избранное",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                            if (d.trailers.isNotEmpty()) {
+                                OutlinedButton(onClick = { showTrailersDialog = true }) {
+                                    Icon(Icons.Rounded.Theaters, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("${strings.trailers} (${d.trailers.size})")
                                 }
-                            }) {
-                                Icon(
-                                    if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (isBookmarked) "В избранном" else "Избранное")
                             }
 
-                            OutlinedButton(onClick = {
-                                scope.launch {
-                                    container.repository.toggleBookmark(BookmarkType.WATCH_LATER, d.item)
+                            listOf(
+                                Triple(BookmarkType.BOOK, Icons.Rounded.Bookmark, Icons.Rounded.BookmarkBorder),
+                                Triple(BookmarkType.WATCH_LATER, Icons.Rounded.WatchLater, Icons.Rounded.WatchLater),
+                                Triple(BookmarkType.LOOK, Icons.Rounded.Visibility, Icons.Rounded.Visibility),
+                                Triple(BookmarkType.LIKE, Icons.Rounded.Favorite, Icons.Rounded.Favorite)
+                            ).forEach { (bType, activeIcon, idleIcon) ->
+                                val active = bType in activeBookmarks
+                                FilterChip(
+                                    selected = active,
+                                    onClick = {
+                                        scope.launch {
+                                            container.repository.toggleBookmark(bType, d.item)
+                                        }
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            if (active) activeIcon else idleIcon,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                ) {
+                                    Text(bType.labelRu)
                                 }
-                            }) {
-                                Icon(Icons.Rounded.WatchLater, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (isWatchLater) "Позже ✓" else "Позже")
                             }
 
                             pluginActions.forEach { act ->
@@ -307,6 +410,10 @@ fun TvDetailScreen(
                                     Spacer(Modifier.width(6.dp))
                                     Text(act.title)
                                 }
+                            }
+
+                            OutlinedButton(onClick = onBack) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
@@ -349,7 +456,7 @@ fun TvDetailScreen(
                         )
                     } else if (episodes.isNotEmpty()) {
                         LazyRow(
-                            contentPadding = PaddingValues(horizontal = 36.dp, vertical = 4.dp),
+                            contentPadding = PaddingValues(horizontal = 36.dp, vertical = 10.dp),
                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             items(episodes, key = { "${it.seasonNumber}_${it.episodeNumber}" }) { ep ->
@@ -358,11 +465,14 @@ fun TvDetailScreen(
                                         onOpenTorrents(
                                             mediaType,
                                             d.item.id,
-                                            "${d.item.title} S${ep.seasonNumber}",
+                                            d.item.title,
                                             d.item.originalTitle,
-                                            d.item.year
+                                            d.item.year,
+                                            ep.seasonNumber,
+                                            ep.episodeNumber
                                         )
                                     },
+                                    shape = CardDefaults.shape(RoundedCornerShape(12.dp)),
                                     scale = CardDefaults.scale(focusedScale = 1.05f),
                                     border = CardDefaults.border(
                                         focusedBorder = Border(
@@ -371,8 +481,8 @@ fun TvDetailScreen(
                                         )
                                     ),
                                     modifier = Modifier
-                                        .width(230.dp)
-                                        .height(110.dp)
+                                        .width(236.dp)
+                                        .height(112.dp)
                                 ) {
                                     Column(
                                         modifier = Modifier
@@ -403,10 +513,78 @@ fun TvDetailScreen(
             }
         }
 
+        if (d.cast.isNotEmpty()) {
+            item("tv_cast") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = strings.cast,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 36.dp)
+                    )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 36.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(d.cast.take(15), key = { "cast_${it.id}_${it.name}" }) { person ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                colors = SurfaceDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                                modifier = Modifier.width(190.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    val photo = TmdbApi.imageUrl(person.profilePath, "w185", settings)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(Color.White.copy(alpha = 0.08f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(22.dp))
+                                        if (photo.isNotBlank()) {
+                                            AsyncImage(
+                                                model = photo,
+                                                contentDescription = person.name,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
+                                    }
+                                    Column {
+                                        Text(
+                                            person.name,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (person.character.isNotBlank()) {
+                                            Text(
+                                                person.character,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (d.recommendations.isNotEmpty()) {
             item("tv_rec") {
                 TvCarouselRow(
-                    row = ContentRow("rec_${d.item.id}", "Рекомендации", d.recommendations),
+                    row = ContentRow("rec_${d.item.id}", strings.recommendations, d.recommendations),
                     settings = settings,
                     onItemClick = { onOpenDetail(it.mediaType, it.id) }
                 )
@@ -416,12 +594,51 @@ fun TvDetailScreen(
         if (d.similar.isNotEmpty()) {
             item("tv_sim") {
                 TvCarouselRow(
-                    row = ContentRow("sim_${d.item.id}", "Похожие", d.similar),
+                    row = ContentRow("sim_${d.item.id}", strings.similar, d.similar),
                     settings = settings,
                     onItemClick = { onOpenDetail(it.mediaType, it.id) }
                 )
             }
         }
+    }
+
+    if (showTrailersDialog) {
+        AlertDialog(
+            onDismissRequest = { showTrailersDialog = false },
+            title = { androidx.compose.material3.Text(strings.trailers) },
+            text = {
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 320.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(d.trailers, key = { it.id }) { tr ->
+                        Button(
+                            onClick = {
+                                showTrailersDialog = false
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(tr.youtubeUrl)).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                runCatching { context.startActivity(intent) }.onFailure {
+                                    Toast.makeText(context, "Не найдено приложение YouTube/браузер", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                tr.name.ifBlank { tr.type },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showTrailersDialog = false }) {
+                    androidx.compose.material3.Text(strings.close)
+                }
+            }
+        )
     }
 }
 

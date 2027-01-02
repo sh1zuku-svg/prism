@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Prism TV</string>
+    <string name="search_hint">Поиск фильмов, сериалов и аниме</string>
 </resources>
