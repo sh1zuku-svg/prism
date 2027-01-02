@@ -26,11 +26,17 @@ jobs:
       - name: Run Unit Tests
         run: ./gradlew testDebugUnitTest
 
-      - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug
+      - name: Build Debug APKs
+        run: ./gradlew :app:assembleDebug :tv:assembleDebug
 
-      - name: Upload Debug APK
+      - name: Upload Mobile Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: lampa-native-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+
+      - name: Upload TV Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: prism-tv-debug-apk
+          path: tv/build/outputs/apk/debug/*.apk

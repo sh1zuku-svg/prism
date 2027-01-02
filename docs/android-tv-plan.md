@@ -26,9 +26,9 @@ To support **Android TV** without duplicating core networking, parsers, database
 - [x] Extract shared state & filtering logic (`TorrentFilterEngine`, `HomeFeedController`, `MediaDetailLoader`, `GlobalSearchController`) into `:core` and migrate mobile screens to consume them cleanly.
 
 ## Stage 3 — Create `:tv` Module (Compose for TV & D-Pad Navigation)
-- [ ] Add `androidx.tv:tv-material` to `gradle/libs.versions.toml` and register `:tv` (`com.lampa.nativeapp.tv`) in `settings.gradle.kts`.
-- [ ] Configure `tv/src/main/AndroidManifest.xml` with `android.software.leanback` (`required="true"`), `touchscreen` (`required="false"`), TV launcher banner (`320x180`), and `LEANBACK_LAUNCHER`.
-- [ ] Build D-Pad-first screens: left `NavigationDrawer`, Hero Backdrop home carousels, focus-highlighted cards, and remote-friendly movie details + torrent picker.
+- [x] Add `androidx.tv:tv-material` to `gradle/libs.versions.toml` and register `:tv` (`com.lampa.nativeapp.tv`) in `settings.gradle.kts`.
+- [x] Configure `tv/src/main/AndroidManifest.xml` with `android.software.leanback` (`required="true"`), `touchscreen` (`required="false"`), TV launcher banner (`320x180`), and `LEANBACK_LAUNCHER`.
+- [x] Build D-Pad-first screens: left `NavigationDrawer`, Hero Backdrop home carousels, focus-highlighted cards, and remote-friendly movie details + torrent picker.
 
 ## Stage 4 — TV-Specific Features & Phone ↔ TV Synergy
 - [ ] TV Player OSD (`DPAD_LEFT/RIGHT` scrub preview, `OK`/`PlayPause`, `Down`/menu sheet, external player handoff to Vimu/Kodi/Nova/MX).

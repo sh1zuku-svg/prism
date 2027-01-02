@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Outer rounded faceted prism triangle (evenOdd inner cutout for Material You monochrome clarity) -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M38.5,27.5 C36.2,26.2 33.4,27.8 33.4,30.5 L33.4,77.5 C33.4,80.2 36.2,81.8 38.5,80.5 L78.8,57.0 C81.1,55.7 81.1,52.3 78.8,51.0 Z M41.0,37.8 L69.2,54.0 L41.0,70.2 Z" />
+
+    <!-- Inner refractive facets -->
+    <path
+        android:fillColor="#B3FFFFFF"
+        android:pathData="M41.0,37.8 L56.0,54.0 L41.0,54.0 Z" />
+
+    <path
+        android:fillColor="#80FFFFFF"
+        android:pathData="M41.0,54.0 L56.0,54.0 L41.0,70.2 Z" />
+</vector>

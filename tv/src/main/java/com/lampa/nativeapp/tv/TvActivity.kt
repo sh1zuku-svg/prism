@@ -1,0 +1,307 @@
+package com.lampa.nativeapp.tv
+
+import android.net.Uri
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.MovieFilter
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import androidx.tv.material3.DrawerValue
+import androidx.tv.material3.Icon
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.NavigationDrawer
+import androidx.tv.material3.NavigationDrawerItem
+import androidx.tv.material3.Text
+import androidx.tv.material3.rememberDrawerState
+import com.lampa.nativeapp.AppContainer
+import com.lampa.nativeapp.data.model.AppSettings
+import com.lampa.nativeapp.data.model.MediaType
+import com.lampa.nativeapp.tv.ui.navigation.TvRoutes
+import com.lampa.nativeapp.tv.ui.screens.TvAccountScreen
+import com.lampa.nativeapp.tv.ui.screens.TvBookmarksScreen
+import com.lampa.nativeapp.tv.ui.screens.TvCatalogScreen
+import com.lampa.nativeapp.tv.ui.screens.TvDetailScreen
+import com.lampa.nativeapp.tv.ui.screens.TvHistoryScreen
+import com.lampa.nativeapp.tv.ui.screens.TvHomeScreen
+import com.lampa.nativeapp.tv.ui.screens.TvPlayerScreen
+import com.lampa.nativeapp.tv.ui.screens.TvSearchScreen
+import com.lampa.nativeapp.tv.ui.screens.TvSettingsScreen
+import com.lampa.nativeapp.tv.ui.screens.TvTorrentsScreen
+import com.lampa.nativeapp.tv.ui.theme.PrismTvTheme
+import kotlinx.coroutines.launch
+
+private data class TvDrawerItem(
+    val route: String,
+    val label: String,
+    val icon: ImageVector
+)
+
+private fun parseMediaType(raw: String?): MediaType =
+    if (raw.equals(MediaType.TV.apiValue, ignoreCase = true)) MediaType.TV else MediaType.MOVIE
+
+class TvActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val container = (application as TvApplication).container
+        setContent {
+            val settings by container.settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
+            PrismTvTheme(
+                accentPalette = settings.accentPalette,
+                appLanguage = settings.appLanguage
+            ) {
+                PrismTvApp(container = container)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PrismTvApp(container: AppContainer) {
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route ?: TvRoutes.HOME
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+
+    val topLevelItems = listOf(
+        TvDrawerItem(TvRoutes.HOME, "Главная", Icons.Rounded.Home),
+        TvDrawerItem(TvRoutes.SEARCH, "Поиск", Icons.Rounded.Search),
+        TvDrawerItem(TvRoutes.CATALOG, "Каталог", Icons.Rounded.MovieFilter),
+        TvDrawerItem(TvRoutes.BOOKMARKS, "Закладки", Icons.Rounded.Bookmark),
+        TvDrawerItem(TvRoutes.HISTORY, "История", Icons.Rounded.History),
+        TvDrawerItem(TvRoutes.ACCOUNT, "Аккаунт", Icons.Rounded.AccountCircle),
+        TvDrawerItem(TvRoutes.SETTINGS, "Настройки", Icons.Rounded.Settings)
+    )
+    val showDrawer = topLevelItems.any { it.route == currentRoute }
+
+    val navigateToTopLevel: (String) -> Unit = { route ->
+        scope.launch { drawerState.setValue(DrawerValue.Closed) }
+        navController.navigate(route) {
+            popUpTo(TvRoutes.HOME) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    val navContent: @Composable () -> Unit = {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+        ) {
+            NavHost(
+                navController = navController,
+                startDestination = TvRoutes.HOME,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                composable(TvRoutes.HOME) {
+                    TvHomeScreen(
+                        container = container,
+                        onOpenDetail = { mType, itemId ->
+                            navController.navigate(TvRoutes.detail(mType, itemId))
+                        }
+                    )
+                }
+                composable(TvRoutes.SEARCH) {
+                    TvSearchScreen(
+                        container = container,
+                        onOpenDetail = { mType, itemId ->
+                            navController.navigate(TvRoutes.detail(mType, itemId))
+                        },
+                        onOpenTorrents = { mType, itemId, t, orig, yr ->
+                            navController.navigate(TvRoutes.torrents(mType, itemId, t, orig, yr))
+                        }
+                    )
+                }
+                composable(TvRoutes.CATALOG) {
+                    TvCatalogScreen(
+                        container = container,
+                        onOpenDetail = { mType, itemId ->
+                            navController.navigate(TvRoutes.detail(mType, itemId))
+                        }
+                    )
+                }
+                composable(TvRoutes.BOOKMARKS) {
+                    TvBookmarksScreen(
+                        container = container,
+                        onOpenDetail = { mType, itemId ->
+                            navController.navigate(TvRoutes.detail(mType, itemId))
+                        }
+                    )
+                }
+                composable(TvRoutes.HISTORY) {
+                    TvHistoryScreen(
+                        container = container,
+                        onOpenDetail = { mType, itemId ->
+                            navController.navigate(TvRoutes.detail(mType, itemId))
+                        }
+                    )
+                }
+                composable(TvRoutes.ACCOUNT) {
+                    TvAccountScreen(container = container)
+                }
+                composable(TvRoutes.SETTINGS) {
+                    TvSettingsScreen(container = container)
+                }
+
+                composable(
+                    route = TvRoutes.DETAIL,
+                    arguments = listOf(
+                        navArgument("mediaType") { type = NavType.StringType },
+                        navArgument("id") { type = NavType.IntType }
+                    )
+                ) { entry ->
+                    val mediaType = parseMediaType(entry.arguments?.getString("mediaType"))
+                    val id = entry.arguments?.getInt("id") ?: 0
+                    TvDetailScreen(
+                        mediaType = mediaType,
+                        id = id,
+                        container = container,
+                        onOpenDetail = { mType, itemId ->
+                            navController.navigate(TvRoutes.detail(mType, itemId))
+                        },
+                        onOpenTorrents = { mType, itemId, t, orig, yr ->
+                            navController.navigate(TvRoutes.torrents(mType, itemId, t, orig, yr))
+                        },
+                        onPlayStream = { streamUrl, playTitle, cId, mType, s, e ->
+                            TvRoutes.player(streamUrl, playTitle, cId, mType, s, e)?.let { route ->
+                                navController.navigate(route)
+                            }
+                        }
+                    )
+                }
+
+                composable(
+                    route = TvRoutes.TORRENTS,
+                    arguments = listOf(
+                        navArgument("mediaType") { type = NavType.StringType },
+                        navArgument("id") { type = NavType.IntType },
+                        navArgument("title") { type = NavType.StringType },
+                        navArgument("originalTitle") { type = NavType.StringType },
+                        navArgument("year") { type = NavType.StringType }
+                    )
+                ) { entry ->
+                    val mediaType = parseMediaType(entry.arguments?.getString("mediaType"))
+                    val id = entry.arguments?.getInt("id") ?: 0
+                    val title = Uri.decode(entry.arguments?.getString("title").orEmpty()).trim()
+                    val originalTitle = Uri.decode(entry.arguments?.getString("originalTitle").orEmpty()).trim()
+                    val year = Uri.decode(entry.arguments?.getString("year").orEmpty()).trim()
+                    TvTorrentsScreen(
+                        mediaType = mediaType,
+                        cardId = id,
+                        title = title,
+                        originalTitle = originalTitle,
+                        year = year,
+                        container = container,
+                        onPlayStream = { streamUrl, playTitle, cId, mType, s, e ->
+                            TvRoutes.player(streamUrl, playTitle, cId, mType, s, e)?.let { route ->
+                                navController.navigate(route)
+                            }
+                        }
+                    )
+                }
+
+                composable(
+                    route = TvRoutes.PLAYER,
+                    arguments = listOf(
+                        navArgument("url") { type = NavType.StringType },
+                        navArgument("title") { type = NavType.StringType },
+                        navArgument("cardId") { type = NavType.IntType },
+                        navArgument("mediaType") { type = NavType.StringType },
+                        navArgument("season") { type = NavType.IntType },
+                        navArgument("episode") { type = NavType.IntType }
+                    )
+                ) { entry ->
+                    val url = Uri.decode(entry.arguments?.getString("url").orEmpty())
+                    val epTitle = Uri.decode(entry.arguments?.getString("title").orEmpty())
+                    val cardId = entry.arguments?.getInt("cardId") ?: 0
+                    val mediaType = parseMediaType(entry.arguments?.getString("mediaType"))
+                    val season = entry.arguments?.getInt("season") ?: 0
+                    val episode = entry.arguments?.getInt("episode") ?: 0
+                    TvPlayerScreen(
+                        container = container,
+                        streamUrl = url,
+                        title = epTitle,
+                        cardId = cardId,
+                        mediaType = mediaType,
+                        season = season,
+                        episode = episode,
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+            }
+        }
+    }
+
+    if (showDrawer) {
+        NavigationDrawer(
+            drawerState = drawerState,
+            drawerContent = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .background(Color(0xFF0E1016))
+                        .padding(horizontal = 12.dp, vertical = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "PRISM TV",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    topLevelItems.forEach { item ->
+                        NavigationDrawerItem(
+                            selected = currentRoute == item.route,
+                            onClick = { navigateToTopLevel(item.route) },
+                            leadingContent = {
+                                Icon(imageVector = item.icon, contentDescription = item.label)
+                            }
+                        ) {
+                            Text(
+                                text = item.label,
+                                modifier = Modifier.width(140.dp)
+                            )
+                        }
+                    }
+                }
+            },
+            content = navContent
+        )
+    } else {
+        navContent()
+    }
+}
