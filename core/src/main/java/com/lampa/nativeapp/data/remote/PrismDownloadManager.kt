@@ -17,7 +17,6 @@ import android.provider.MediaStore
 import android.util.Base64
 import androidx.core.app.NotificationCompat
 import androidx.core.content.FileProvider
-import com.lampa.nativeapp.R
 import com.lampa.nativeapp.data.local.DownloadDao
 import com.lampa.nativeapp.data.local.DownloadEntity
 import com.lampa.nativeapp.data.local.SettingsRepository
@@ -177,7 +176,9 @@ class PrismDownloadManager(
     private val okHttpClient: OkHttpClient,
     private val downloadDao: DownloadDao,
     private val settingsRepository: SettingsRepository,
-    private val json: Json
+    private val json: Json,
+    private val notificationSmallIconRes: Int = android.R.drawable.stat_sys_download_done,
+    private val onEnsureForegroundService: () -> Unit = {}
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeJobs = ConcurrentHashMap<Long, Job>()
@@ -469,7 +470,7 @@ class PrismDownloadManager(
                 activeJobs[item.id] = job
             }
             if (activeJobs.isNotEmpty()) {
-                com.lampa.nativeapp.service.PrismDownloadForegroundService.ensureRunning(context)
+                onEnsureForegroundService()
             }
         }
     }
@@ -854,7 +855,7 @@ class PrismDownloadManager(
             if (speed > 0L) append(" • ↓ ${TorrentTitleParser.formatBytes(speed)}/с")
         }
         val notif = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(notificationSmallIconRes)
             .setContentTitle(title)
             .setContentText(text)
             .setOngoing(true)
@@ -867,7 +868,7 @@ class PrismDownloadManager(
     private fun showCompletedNotification(id: Long, title: String) {
         val nm = notificationManager ?: return
         val notif = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(notificationSmallIconRes)
             .setContentTitle(title)
             .setContentText("Загрузка завершена")
             .setAutoCancel(true)

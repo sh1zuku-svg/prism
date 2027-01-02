@@ -20,4 +20,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "LampaNative"
-include(":app")
+include(":core", ":app")

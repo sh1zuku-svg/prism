@@ -6,7 +6,6 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
-import com.lampa.nativeapp.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -43,10 +42,12 @@ sealed interface InstallLaunchResult {
 class AppUpdater(
     private val context: Context,
     private val client: OkHttpClient,
-    private val json: Json
+    private val json: Json,
+    private val currentVersionName: String = "1.6.0",
+    private val assetPrefix: String = ""
 ) {
     suspend fun checkForUpdates(
-        currentVersion: String = BuildConfig.VERSION_NAME
+        currentVersion: String = currentVersionName
     ): Result<UpdateCheckResult> = withContext(Dispatchers.IO) {
         runCatching {
             val request = Request.Builder()
@@ -62,7 +63,7 @@ class AppUpdater(
                 response.body?.string().orEmpty()
             }
 
-            val releases = parseReleasesJson(rawBody, json)
+            val releases = parseReleasesJson(rawBody, json, assetPrefix)
             buildUpdateCheckResult(currentVersion, releases)
         }
     }
@@ -88,7 +89,7 @@ class AppUpdater(
             val request = Request.Builder()
                 .url(downloadUrl)
                 .header("Accept", "application/octet-stream")
-                .header("User-Agent", "Prism/${BuildConfig.VERSION_NAME}")
+                .header("User-Agent", "Prism/$currentVersionName")
                 .build()
 
             client.newCall(request).execute().use { response ->
@@ -171,7 +172,11 @@ class AppUpdater(
         const val RELEASES_WEB_URL =
             "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases"
 
-        fun parseReleasesJson(rawJson: String, json: Json): List<GitHubReleaseInfo> {
+        fun parseReleasesJson(
+            rawJson: String,
+            json: Json,
+            assetPrefix: String = ""
+        ): List<GitHubReleaseInfo> {
             val root = runCatching { json.parseToJsonElement(rawJson) }.getOrNull() ?: return emptyList()
             val items = root.asArrayOrNull() ?: root.asObjectOrNull()?.let { listOf(it) } ?: return emptyList()
 
@@ -191,9 +196,15 @@ class AppUpdater(
                 val publishedAt = obj["published_at"].asStringOrNull()?.trim().orEmpty()
 
                 val assets = obj["assets"].asArrayOrNull().orEmpty().mapNotNull { it.asObjectOrNull() }
-                val apkAsset = assets.firstOrNull { asset ->
-                    val name = asset["name"].asStringOrNull().orEmpty()
-                    name.endsWith(".apk", ignoreCase = true)
+                val apkAssets = assets.filter { asset ->
+                    asset["name"].asStringOrNull().orEmpty().endsWith(".apk", ignoreCase = true)
+                }
+                val apkAsset = if (assetPrefix.isNotBlank()) {
+                    apkAssets.firstOrNull {
+                        it["name"].asStringOrNull().orEmpty().startsWith(assetPrefix, ignoreCase = true)
+                    } ?: apkAssets.firstOrNull()
+                } else {
+                    apkAssets.firstOrNull()
                 }
 
                 GitHubReleaseInfo(

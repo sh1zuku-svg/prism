@@ -104,4 +104,37 @@ class AppUpdaterTest {
         assertFalse(result.isUpdateAvailable)
         assertTrue(result.combinedChangelog.contains("История изменений"))
     }
+
+    @Test
+    fun `parseReleasesJson selects APK matching assetPrefix when present`() {
+        val sampleJson = """
+            [
+              {
+                "tag_name": "v2.0.0",
+                "name": "Prism v2.0.0",
+                "draft": false,
+                "prerelease": false,
+                "body": "TV + Mobile",
+                "assets": [
+                  {
+                    "name": "prism-tv-v2.0.0.apk",
+                    "size": 15000000,
+                    "browser_download_url": "https://example.com/prism-tv-v2.0.0.apk"
+                  },
+                  {
+                    "name": "prism-mobile-v2.0.0.apk",
+                    "size": 14000000,
+                    "browser_download_url": "https://example.com/prism-mobile-v2.0.0.apk"
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+
+        val tvRelease = AppUpdater.parseReleasesJson(sampleJson, json, assetPrefix = "prism-tv-").single()
+        assertEquals("prism-tv-v2.0.0.apk", tvRelease.apkName)
+
+        val mobileRelease = AppUpdater.parseReleasesJson(sampleJson, json, assetPrefix = "prism-mobile-").single()
+        assertEquals("prism-mobile-v2.0.0.apk", mobileRelease.apkName)
+    }
 }

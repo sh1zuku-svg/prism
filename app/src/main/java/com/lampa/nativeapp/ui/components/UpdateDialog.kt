@@ -237,8 +237,9 @@ fun AppUpdateDialog(
                                     statusMessage = null
                                     downloadedBytes = 0L
                                     totalBytes = release.apkSizeBytes
+                                    val dlUrl = release.apkDownloadUrl ?: return@launch
                                     val downloadRes = updater.downloadApk(
-                                        downloadUrl = release.apkDownloadUrl,
+                                        downloadUrl = dlUrl,
                                         fileName = release.apkName ?: "prism-${release.tagName}.apk",
                                         onProgress = { dl, tot ->
                                             downloadedBytes = dl

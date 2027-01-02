@@ -42,7 +42,7 @@ jobs:
           LAMPA_KEYSTORE_PASSWORD: ${{ secrets.LAMPA_KEYSTORE_PASSWORD }}
           LAMPA_KEY_ALIAS: ${{ secrets.LAMPA_KEY_ALIAS }}
           LAMPA_KEY_PASSWORD: ${{ secrets.LAMPA_KEY_PASSWORD }}
-        run: ./gradlew assembleRelease
+        run: ./gradlew :app:assembleRelease
 
       - name: Prepare Release APK
         run: |

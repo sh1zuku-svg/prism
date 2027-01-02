@@ -845,8 +845,9 @@ fun SettingsScreen(
                                     checkingUpdates = true
                                     updateStatusText = null
                                     container.appUpdater.checkForUpdates().onSuccess { res ->
-                                        if (res.isUpdateAvailable && res.latestRelease != null) {
-                                            updateStatusText = "Найдено обновление ${res.latestRelease.tagName}"
+                                        val latestRel = res.latestRelease
+                                        if (res.isUpdateAvailable && latestRel != null) {
+                                            updateStatusText = "Найдено обновление ${latestRel.tagName}"
                                             updateDialogResult = res
                                         } else {
                                             updateStatusText = "Установлена актуальная версия v${res.currentVersion}"
