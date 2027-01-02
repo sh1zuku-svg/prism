@@ -145,16 +145,19 @@ fun DetailScreen(
     val pluginActions = allPluginActions[cardKey].orEmpty()
     val scope = rememberCoroutineScope()
 
-    var detail by remember { mutableStateOf<MediaDetail?>(null) }
-    var extRatings by remember { mutableStateOf<com.lampa.nativeapp.data.remote.ExternalRatings?>(null) }
-    var shikimoriScore by remember { mutableStateOf<String?>(null) }
-    var reactions by remember { mutableStateOf<List<ReactionItem>>(emptyList()) }
-    var comments by remember { mutableStateOf<List<CommentItem>>(emptyList()) }
+    val detailLoader = remember(container) { com.lampa.nativeapp.ui.state.MediaDetailLoader(container) }
+    val detailState by detailLoader.state.collectAsState()
+    val detail = detailState.detail
+    val extRatings = detailState.externalRatings
+    val shikimoriScore = detailState.shikimoriScore
+    val reactions = detailState.reactions
+    val comments = detailState.comments
+    val loading = detailState.isLoading
+
     var episodes by remember { mutableStateOf<List<EpisodeInfo>>(emptyList()) }
     var loadingEpisodes by remember { mutableStateOf(false) }
     var seasonJob by remember { mutableStateOf<Job?>(null) }
     var selectedSeason by remember { mutableIntStateOf(1) }
-    var loading by remember { mutableStateOf(true) }
     var adultConfirmed by remember { mutableStateOf(false) }
 
     var showBookmarksSheet by remember { mutableStateOf(false) }
@@ -178,61 +181,13 @@ fun DetailScreen(
     var reactionMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(mediaType, id) {
-        loading = true
-        extRatings = null
-        shikimoriScore = null
-        reactions = emptyList()
-        comments = emptyList()
-        val loaded = try {
-            container.tmdbApi.loadMediaDetail(id, mediaType)
-        } catch (_: Exception) {
-            null
-        }
-        detail = loaded
-        if (loaded != null) {
-            episodes = loaded.episodes
-            selectedSeason = loaded.seasons.firstOrNull()?.seasonNumber ?: 1
-        }
-        loading = false
+        detailLoader.load(mediaType, id)
+    }
 
-        if (loaded != null) {
-            launch {
-                reactions = runCatching { container.cubApi.loadReactions(mediaType, id) }
-                    .getOrDefault(emptyList())
-            }
-            launch {
-                comments = runCatching { container.cubApi.loadComments(mediaType, id) }
-                    .getOrDefault(emptyList())
-            }
-            launch {
-                runCatching { container.repository.updateTimetableFromDetail(loaded) }
-            }
-            launch {
-                container.pluginBridge.dispatchCardOpened(loaded.item)
-            }
-            launch {
-                extRatings = runCatching {
-                    container.ratingsApi.fetchRatings(
-                        cardId = id,
-                        mediaType = mediaType,
-                        imdbId = loaded.item.imdbId,
-                        initialImdbRating = loaded.item.imdbRating,
-                        initialKpRating = loaded.item.kpRating
-                    )
-                }.getOrNull()
-            }
-            val looksAnime = loaded.genres.any { it.id == 16 } || loaded.item.originalLanguage.equals("ja", ignoreCase = true)
-            if (looksAnime) {
-                launch {
-                    shikimoriScore = runCatching {
-                        container.trackerSync.lookupShikimoriAnime(
-                            loaded.item.title,
-                            loaded.item.originalTitle
-                        )?.score?.takeIf { it.isNotBlank() && it != "0.0" }
-                    }.getOrNull()
-                }
-            }
-        }
+    LaunchedEffect(detailState.detail) {
+        val loaded = detailState.detail ?: return@LaunchedEffect
+        episodes = loaded.episodes
+        selectedSeason = loaded.seasons.firstOrNull()?.seasonNumber ?: 1
     }
 
     val strings = com.lampa.nativeapp.ui.i18n.LocalStrings.current
@@ -324,7 +279,7 @@ fun DetailScreen(
                 if (ok) {
                     commentDraft = ""
                     focusManager.clearFocus()
-                    comments = container.cubApi.loadComments(mediaType, id)
+                    detailLoader.updateComments(container.cubApi.loadComments(mediaType, id))
                 } else {
                     commentError = "Не удалось отправить комментарий"
                 }
@@ -1104,7 +1059,7 @@ fun DetailScreen(
                                 val ok = container.cubApi.addReaction(mediaType, id, rType)
                                 if (ok) {
                                     container.settingsRepository.markReactionVoted(d.item.uniqueKey, rType)
-                                    reactions = container.cubApi.loadReactions(mediaType, id)
+                                    detailLoader.updateReactions(container.cubApi.loadReactions(mediaType, id))
                                     reactionMessage = "Реакция отправлена"
                                 } else {
                                     reactionMessage = "Вы уже оставляли реакцию"

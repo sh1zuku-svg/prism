@@ -96,6 +96,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -315,12 +316,12 @@ fun PlayerScreen(
     var sleepAtEpisodeEnd by remember { mutableStateOf(false) }
     var showSleepDialog by remember { mutableStateOf(false) }
 
-    // AniSkip, Scrobble & Smart Downloads
-    var aniSkipIntervals by remember(currentItem.streamUrl) { mutableStateOf<List<AniSkipInterval>>(emptyList()) }
-    var skippedAniKeys by remember(currentItem.streamUrl) { mutableStateOf<Set<String>>(emptySet()) }
-    var shikimoriMalId by remember(cardId) { mutableIntStateOf(0) }
-    var smartDownloadedThisEp by remember(currentItem.streamUrl) { mutableStateOf(false) }
-    var scrobbledCompleteThisEp by remember(currentItem.streamUrl) { mutableStateOf(false) }
+    // Shared AniSkip, Scrobble, Timeline & Smart Downloads coordinator (:core)
+    val playbackTracker = remember(container, cardId, mediaType, title) {
+        com.lampa.nativeapp.player.PrismPlaybackTracker(container, cardId, mediaType, title)
+    }
+    val aniSkipIntervals by playbackTracker.aniSkipIntervals.collectAsState()
+    val liveStats by playbackTracker.liveStats.collectAsState()
 
     var showSpeedMenu by remember { mutableStateOf(false) }
     var showAudioDialog by remember { mutableStateOf(false) }
@@ -338,7 +339,6 @@ fun PlayerScreen(
     var hudFeedbackText by remember { mutableStateOf<String?>(null) }
     var hudFeedbackIsVolume by remember { mutableStateOf(false) }
     var hudFeedbackIsBrightness by remember { mutableStateOf(false) }
-    var liveStats by remember { mutableStateOf<TorrServerClient.TorrServerLiveStats?>(null) }
     var audioUnsupportedMsg by remember { mutableStateOf<String?>(null) }
 
     val (torrAuthEnabled, torrLogin, torrPassword) = settings.effectiveTorrServerAuth()
@@ -348,54 +348,11 @@ fun PlayerScreen(
         torrPassword,
         settings.tmdbLanguage
     ) {
-        val headers = buildMap {
-            if (torrAuthEnabled && torrLogin.isNotBlank()) {
-                val raw = "$torrLogin:$torrPassword"
-                val enc = Base64.encodeToString(raw.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
-                put("Authorization", "Basic $enc")
-            }
-        }
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setDefaultRequestProperties(headers)
-
-        val renderersFactory = object : DefaultRenderersFactory(context) {
-            override fun buildAudioSink(
-                context: Context,
-                enableFloatOutput: Boolean,
-                enableAudioTrackPlaybackParams: Boolean
-            ): AudioSink {
-                return DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(enableFloatOutput)
-                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(arrayOf(cleanGainProcessor))
-                    .build()
-            }
-        }.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
-
-        val trackSelector = DefaultTrackSelector(context).apply {
-            parameters = buildUponParameters()
-                .setPreferredAudioLanguage(settings.tmdbLanguage.ifBlank { "ru" })
-                .setAllowAudioMixedMimeTypeAdaptiveness(true)
-                .setAllowAudioMixedChannelCountAdaptiveness(true)
-                .setExceedAudioConstraintsIfNecessary(true)
-                .build()
-        }
-
-        val audioAttrs = AudioAttributes.Builder()
-            .setUsage(C.USAGE_MEDIA)
-            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-            .build()
-
-        val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
-
-        ExoPlayer.Builder(context, renderersFactory)
-            .setTrackSelector(trackSelector)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
-            .setAudioAttributes(audioAttrs, true)
-            .build().apply {
-                volume = 1.0f
-            }
+        com.lampa.nativeapp.player.PrismExoPlayerFactory.create(
+            context = context,
+            settings = settings,
+            cleanGainProcessor = cleanGainProcessor
+        )
     }
 
     val subtitlePickerLauncher = rememberLauncherForActivityResult(
@@ -457,26 +414,16 @@ fun PlayerScreen(
 
     // Fetch AniSkip intervals & Shikimori ID for series episodes
     LaunchedEffect(cardId, mediaType, currentItem.episode, settings.aniSkipEnabled) {
-        if (mediaType == MediaType.TV && currentItem.episode > 0 && settings.aniSkipEnabled) {
-            val match = container.trackerSync.lookupShikimoriAnime(title)
-            if (match != null) {
-                shikimoriMalId = match.malId
-                aniSkipIntervals = container.trackerSync.fetchAniSkipIntervals(match.malId, currentItem.episode)
-            }
-        } else {
-            aniSkipIntervals = emptyList()
-        }
+        playbackTracker.loadAniSkipForEpisode(currentItem.episode, settings.aniSkipEnabled)
     }
 
     // Auto-skip AniSkip interval if configured
     val activeAniSkip = remember(aniSkipIntervals, positionMs) {
-        aniSkipIntervals.firstOrNull { positionMs in it.startMs until (it.endMs - 1500L) }
+        playbackTracker.activeIntervalAt(positionMs)
     }
     LaunchedEffect(activeAniSkip?.skipType, settings.autoSkipIntro) {
         val interval = activeAniSkip ?: return@LaunchedEffect
-        val key = "${interval.skipType}_${interval.startMs}"
-        if (settings.autoSkipIntro && key !in skippedAniKeys) {
-            skippedAniKeys = skippedAniKeys + key
+        if (settings.autoSkipIntro && playbackTracker.markAutoSkippedIfEligible(interval)) {
             exoPlayer.seekTo(interval.endMs)
             hudFeedbackIsVolume = false
             hudFeedbackIsBrightness = false
@@ -505,57 +452,27 @@ fun PlayerScreen(
         audioUnsupportedMsg = null
         nextCountdownSec = null
         isBuffering = true
-        val itemBuilder = MediaItem.Builder()
-            .setUri(currentItem.streamUrl)
-            .setMediaMetadata(MediaMetadata.Builder().setTitle(currentItem.title).build())
-        externalSubtitleUri?.let { subUri ->
-            val pathLower = subUri.toString().lowercase()
-            val mime = when {
-                ".vtt" in pathLower -> MimeTypes.TEXT_VTT
-                ".ass" in pathLower || ".ssa" in pathLower -> MimeTypes.TEXT_SSA
-                else -> MimeTypes.APPLICATION_SUBRIP
-            }
-            val subCfg = MediaItem.SubtitleConfiguration.Builder(subUri)
-                .setMimeType(mime)
-                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-                .build()
-            itemBuilder.setSubtitleConfigurations(listOf(subCfg))
-        }
-        exoPlayer.setMediaItem(itemBuilder.build())
+        exoPlayer.setMediaItem(
+            com.lampa.nativeapp.player.PrismPlayerHelpers.buildMediaItem(
+                streamUrl = currentItem.streamUrl,
+                title = currentItem.title,
+                externalSubtitleUri = externalSubtitleUri
+            )
+        )
         exoPlayer.prepare()
         if (pendingSubSeekMs > 0L) {
             exoPlayer.seekTo(pendingSubSeekMs)
             pendingSubSeekMs = 0L
         }
         exoPlayer.playWhenReady = true
-        if (!queueContext?.torrHash.isNullOrBlank() && currentItem.fileIndex >= 0) {
-            container.torrServer.markViewed(queueContext!!.torrHash, currentItem.fileIndex)
-            container.torrServer.preload(queueContext.torrHash, currentItem.fileIndex)
-        }
-        if (settings.traktAutoScrobble && settings.traktAccessToken.isNotBlank() && cardId > 0) {
-            container.trackerSync.scrobbleTrakt(
-                settings.traktClientId,
-                settings.traktAccessToken,
-                "start",
-                cardId,
-                mediaType,
-                currentItem.season,
-                currentItem.episode,
-                0f
-            )
-        }
+        playbackTracker.notifyEpisodeLoaded(currentItem, queueContext?.torrHash.orEmpty(), settings)
     }
 
     fun switchToEpisode(newIndex: Int) {
         if (newIndex !in queueItems.indices) return
         val curPos = exoPlayer.currentPosition.coerceAtLeast(0L)
         val curDur = exoPlayer.duration.coerceAtLeast(0L)
-        val prevItem = currentItem
-        if (cardId > 0 && curDur > 0L) {
-            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                container.repository.saveTimeline(cardId, mediaType, prevItem.season, prevItem.episode, curPos, curDur)
-            }
-        }
+        playbackTracker.saveOnEpisodeSwitchAsync(currentItem, curPos, curDur)
         nextCountdownSec = null
         activeQueueIdx = newIndex
     }
@@ -622,13 +539,7 @@ fun PlayerScreen(
             }
 
             override fun onTracksChanged(tracks: Tracks) {
-                val audioGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
-                if (audioGroups.isNotEmpty() && audioGroups.none { it.isSupported }) {
-                    val mime = audioGroups.firstOrNull()?.getTrackFormat(0)?.sampleMimeType ?: "неизвестный"
-                    audioUnsupportedMsg = "Аудиокодек ($mime) не поддерживается — попробуйте внешний плеер"
-                } else {
-                    audioUnsupportedMsg = null
-                }
+                audioUnsupportedMsg = com.lampa.nativeapp.player.PrismPlayerHelpers.unsupportedAudioWarning(tracks)
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -650,27 +561,7 @@ fun PlayerScreen(
             runCatching { playerNotifManager?.setPlayer(null) }
             val finalPos = exoPlayer.currentPosition.coerceAtLeast(0L)
             val finalDur = exoPlayer.duration.coerceAtLeast(0L)
-            val closingItem = latestCurrentItem
-            if (cardId > 0 && finalDur > 0L) {
-                val pct = ((finalPos.toFloat() / finalDur.toFloat()) * 100f).coerceIn(0f, 100f)
-                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                    container.repository.saveTimeline(
-                        cardId, mediaType, closingItem.season, closingItem.episode, finalPos, finalDur
-                    )
-                    if (settings.traktAutoScrobble && settings.traktAccessToken.isNotBlank()) {
-                        container.trackerSync.scrobbleTrakt(
-                            settings.traktClientId,
-                            settings.traktAccessToken,
-                            if (pct >= 80f) "stop" else "pause",
-                            cardId,
-                            mediaType,
-                            closingItem.season,
-                            closingItem.episode,
-                            pct
-                        )
-                    }
-                }
-            }
+            playbackTracker.saveAndScrobbleOnDisposeAsync(latestCurrentItem, finalPos, finalDur, settings)
             mediaSession?.release()
             exoPlayer.release()
         }
@@ -713,50 +604,16 @@ fun PlayerScreen(
             positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
             durationMs = exoPlayer.duration.coerceAtLeast(0L)
             tick++
-            if (tick % 5 == 0 && cardId > 0 && durationMs > 0L) {
-                container.repository.saveTimeline(
-                    cardId, mediaType, currentItem.season, currentItem.episode, positionMs, durationMs
-                )
-                val pct = ((positionMs * 100L) / durationMs).toInt()
-                if (!smartDownloadedThisEp && pct >= 35 && activeQueueIdx + 1 < queueItems.size) {
-                    smartDownloadedThisEp = true
-                    val nextEp = queueItems[activeQueueIdx + 1]
-                    CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                        container.downloadManager.enqueueSmartNextIfEligible(
-                            DownloadRequest(
-                                url = nextEp.streamUrl,
-                                title = nextEp.title,
-                                sourceType = if (hash.isNotBlank()) "TORRENT" else "ONLINE",
-                                cardId = cardId,
-                                mediaType = mediaType,
-                                season = nextEp.season,
-                                episode = nextEp.episode,
-                                torrHash = hash,
-                                torrFileId = nextEp.fileIndex
-                            )
-                        )
-                    }
-                }
-                if (!scrobbledCompleteThisEp && pct >= 88) {
-                    scrobbledCompleteThisEp = true
-                    CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                        if (settings.traktAutoScrobble && settings.traktAccessToken.isNotBlank()) {
-                            container.trackerSync.scrobbleTrakt(
-                                settings.traktClientId, settings.traktAccessToken, "stop",
-                                cardId, mediaType, currentItem.season, currentItem.episode, pct.toFloat()
-                            )
-                        }
-                        if (shikimoriMalId > 0 && settings.shikimoriAutoScrobble && settings.shikimoriAccessToken.isNotBlank() && currentItem.episode > 0) {
-                            container.trackerSync.scrobbleShikimoriEpisode(
-                                settings.shikimoriAccessToken, shikimoriMalId, currentItem.episode
-                            )
-                        }
-                    }
-                }
-            }
-            if (hash.isNotBlank() && (isBuffering || tick % 2 == 0)) {
-                liveStats = container.torrServer.getTorrentLiveStats(hash)
-            }
+            playbackTracker.onPlaybackTick(
+                tick = tick,
+                currentItem = currentItem,
+                nextItem = queueItems.getOrNull(activeQueueIdx + 1),
+                positionMs = positionMs,
+                durationMs = durationMs,
+                torrHash = hash,
+                isBuffering = isBuffering,
+                settings = settings
+            )
             delay(1000L)
         }
     }
@@ -996,8 +853,7 @@ fun PlayerScreen(
             val interval = activeAniSkip
             Surface(
                 onClick = {
-                    val key = "${interval.skipType}_${interval.startMs}"
-                    skippedAniKeys = skippedAniKeys + key
+                    playbackTracker.markAutoSkippedIfEligible(interval)
                     exoPlayer.seekTo(interval.endMs)
                     hudFeedbackIsVolume = false
                     hudFeedbackIsBrightness = false
@@ -1449,7 +1305,7 @@ fun PlayerScreen(
                         if (ani != null) {
                             Surface(
                                 onClick = {
-                                    skippedAniKeys = skippedAniKeys + "${ani.skipType}_${ani.startMs}"
+                                    playbackTracker.markAutoSkippedIfEligible(ani)
                                     exoPlayer.seekTo(ani.endMs)
                                     hudFeedbackIsVolume = false
                                     hudFeedbackIsBrightness = false
@@ -1809,41 +1665,21 @@ private fun TrackPickerDialog(
                             }
                     }
                 }
-                if (groups.isEmpty()) {
+                val options = com.lampa.nativeapp.player.PrismPlayerHelpers.extractTrackOptions(
+                    exoPlayer.currentTracks, trackType
+                )
+                if (options.isEmpty()) {
                     Text("Дорожки не найдены")
                 } else {
-                    var trackCounter = 0
-                    groups.forEach { group ->
-                        for (trackIdx in 0 until group.length) {
-                            trackCounter++
-                            val format = group.getTrackFormat(trackIdx)
-                            val codec = format.sampleMimeType?.substringAfter('/')?.uppercase()
-                            val ch = if (format.channelCount > 0) "${format.channelCount}ch" else null
-                            val selected = group.isTrackSelected(trackIdx)
-                            val supported = group.isTrackSupported(trackIdx)
-                            val label = buildString {
-                                append(
-                                    listOfNotNull(
-                                        format.label,
-                                        format.language?.uppercase(),
-                                        codec,
-                                        ch
-                                    ).joinToString(" • ").ifBlank { "Дорожка $trackCounter" }
-                                )
-                                if (!supported) append(" (не поддерживается)")
+                    options.forEach { opt ->
+                        TextButton(
+                            enabled = opt.isSupported,
+                            onClick = {
+                                com.lampa.nativeapp.player.PrismPlayerHelpers.selectTrack(exoPlayer, opt)
+                                onDismiss()
                             }
-                            TextButton(
-                                enabled = supported,
-                                onClick = {
-                                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                                        .buildUpon()
-                                        .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, trackIdx))
-                                        .build()
-                                    onDismiss()
-                                }
-                            ) {
-                                Text(if (selected) "✓ $label" else label)
-                            }
+                        ) {
+                            Text(if (opt.isSelected) "✓ ${opt.label}" else opt.label)
                         }
                     }
                 }
@@ -1911,10 +1747,5 @@ private fun OnlineSubtitlePickerDialog(
     )
 }
 
-private fun formatTime(ms: Long): String {
-    val totalSec = (ms / 1000L).coerceAtLeast(0L)
-    val h = totalSec / 3600
-    val m = (totalSec % 3600) / 60
-    val s = totalSec % 60
-    return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
-}
+private fun formatTime(ms: Long): String =
+    com.lampa.nativeapp.player.PrismPlayerHelpers.formatDurationMs(ms)

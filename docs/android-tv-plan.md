@@ -22,8 +22,8 @@ To support **Android TV** without duplicating core networking, parsers, database
 - [x] Wire `:app` to `implementation(project(":core"))` and verify unit tests & APK build.
 
 ## Stage 2 — Extract Shared Screen State & Player Controller into `:core`
-- [ ] Extract ExoPlayer / Media3 setup (`DefaultRenderersFactory` + `media3-ffmpeg-decoder` + `CleanGainAudioProcessor`, track/subtitle/AniSkip/Night DRC/Smart Downloads/Trakt & Shikimori scrobble logic) into a shared `:core` player controller so mobile (`PlayerScreen`) and TV (`TvPlayerScreen`) share playback behavior 1-to-1.
-- [ ] Extract ViewModels / state holders for `Home`, `Detail`, `Torrents`, `Search`, `Library` into `:core`.
+- [x] Extract ExoPlayer / Media3 setup (`PrismExoPlayerFactory`, `PrismPlayerHelpers`, `PrismPlaybackTracker`) with `CleanGainAudioProcessor`, tracks, subtitles, AniSkip, Night DRC, Smart Downloads, and Trakt/Shikimori scrobbling into `:core`.
+- [x] Extract shared state & filtering logic (`TorrentFilterEngine`, `HomeFeedController`, `MediaDetailLoader`, `GlobalSearchController`) into `:core` and migrate mobile screens to consume them cleanly.
 
 ## Stage 3 — Create `:tv` Module (Compose for TV & D-Pad Navigation)
 - [ ] Add `androidx.tv:tv-material` to `gradle/libs.versions.toml` and register `:tv` (`com.lampa.nativeapp.tv`) in `settings.gradle.kts`.

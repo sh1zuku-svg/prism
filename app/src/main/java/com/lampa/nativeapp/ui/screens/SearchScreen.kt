@@ -80,7 +80,7 @@ import com.lampa.nativeapp.ui.components.EmptyOrErrorState
 import com.lampa.nativeapp.ui.components.LoadingCenter
 import com.lampa.nativeapp.ui.components.MediaCarouselRow
 import com.lampa.nativeapp.ui.components.SectionHeader
-import kotlinx.coroutines.delay
+import com.lampa.nativeapp.ui.state.GlobalSearchController
 import kotlinx.coroutines.launch
 import java.net.URLEncoder
 
@@ -100,11 +100,13 @@ fun SearchScreen(
     val scope = rememberCoroutineScope()
 
     var query by rememberSaveable { mutableStateOf("") }
-    var movieResults by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
-    var tvResults by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
-    var personResults by remember { mutableStateOf<List<CastMember>>(emptyList()) }
-    var torrentResults by remember { mutableStateOf<List<TorrentResult>>(emptyList()) }
-    var isSearching by remember { mutableStateOf(false) }
+    val searchController = remember(container) { GlobalSearchController(container) }
+    val searchState by searchController.state.collectAsState()
+    val movieResults = searchState.movieResults
+    val tvResults = searchState.tvResults
+    val personResults = searchState.personResults
+    val torrentResults = searchState.torrentResults
+    val isSearching = searchState.isSearching
 
     val voiceLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -119,35 +121,7 @@ fun SearchScreen(
     }
 
     LaunchedEffect(query, settings.parseInGlobalSearch) {
-        val trimmed = query.trim()
-        if (trimmed.length < 2) {
-            movieResults = emptyList()
-            tvResults = emptyList()
-            personResults = emptyList()
-            torrentResults = emptyList()
-            isSearching = false
-            return@LaunchedEffect
-        }
-        isSearching = true
-        try {
-            delay(480L)
-            val (movies, tvs, persons) = container.tmdbApi.searchMulti(trimmed)
-            movieResults = movies.results
-            tvResults = tvs.results
-            personResults = persons.results
-
-            if (settings.parseInGlobalSearch) {
-                val outcome = container.torrentParser.search(trimmed, null)
-                torrentResults = (outcome as? TorrentParserClient.SearchOutcome.Success)
-                    ?.results?.sortedByDescending { it.seeders }?.take(8).orEmpty()
-            } else {
-                torrentResults = emptyList()
-            }
-        } catch (_: Exception) {
-            // Keep UI responsive on network/cancellation errors
-        } finally {
-            isSearching = false
-        }
+        searchController.search(query, settings.parseInGlobalSearch)
     }
 
     val trimmedQuery = query.trim()

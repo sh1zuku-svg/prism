@@ -163,4 +163,66 @@ class PrismV160FeaturesTest {
         assertEquals("Таймер сну", stringsFor("uk").sleepTimerTitle)
         assertEquals("Sleep Timer", stringsFor("en").sleepTimerTitle)
     }
+
+    @Test
+    fun stage2SharedFilterAndPlayerHelpers_workCorrectly() {
+        val cam = com.lampa.nativeapp.data.model.TorrentResult(
+            title = "Film 2026 HDCAMRip",
+            tracker = "Rutor",
+            sizeBytes = 2_000_000_000L,
+            sizeFormatted = "2 GB",
+            seeders = 150,
+            peers = 20,
+            magnetUri = "magnet:?xt=urn:btih:111",
+            hash = "111",
+            parsed = TorrentTitleParser.parse("Film 2026 HDCAMRip")
+        )
+        val regular = com.lampa.nativeapp.data.model.TorrentResult(
+            title = "Film 2026 1080p Дубляж",
+            tracker = "Rutor",
+            sizeBytes = 6_000_000_000L,
+            sizeFormatted = "6 GB",
+            seeders = 80,
+            peers = 10,
+            magnetUri = "magnet:?xt=urn:btih:222",
+            hash = "222",
+            parsed = com.lampa.nativeapp.data.model.ParsedTorrentInfo(
+                quality = "1080p",
+                voices = listOf("Дубляж"),
+                languages = listOf("RU")
+            )
+        )
+        val preferred = com.lampa.nativeapp.data.model.TorrentResult(
+            title = "Film 2026 1080p LostFilm",
+            tracker = "RuTracker",
+            sizeBytes = 5_000_000_000L,
+            sizeFormatted = "5 GB",
+            seeders = 30,
+            peers = 5,
+            magnetUri = "magnet:?xt=urn:btih:333",
+            hash = "333",
+            parsed = com.lampa.nativeapp.data.model.ParsedTorrentInfo(
+                quality = "1080p",
+                voices = listOf("LostFilm"),
+                languages = listOf("RU")
+            )
+        )
+
+        val filtered = com.lampa.nativeapp.ui.state.TorrentFilterEngine.filterAndSort(
+            results = listOf(cam, regular, preferred),
+            filterState = com.lampa.nativeapp.data.model.TorrentFilterState(
+                hideCamRip = true,
+                sort = com.lampa.nativeapp.data.model.TorrentSort.POPULAR
+            ),
+            preferredTorrentVoices = listOf("LostFilm")
+        )
+        assertEquals(2, filtered.size)
+        assertEquals("333", filtered[0].hash)
+        assertEquals("222", filtered[1].hash)
+        assertEquals(listOf("Дубляж", "LostFilm"), com.lampa.nativeapp.ui.state.TorrentFilterEngine.availableVoices(listOf(cam, regular, preferred)))
+        assertEquals(listOf("RU"), com.lampa.nativeapp.ui.state.TorrentFilterEngine.availableLanguages(listOf(cam, regular, preferred)))
+
+        assertEquals("02:05", com.lampa.nativeapp.player.PrismPlayerHelpers.formatDurationMs(125_000L))
+        assertEquals("1:01:05", com.lampa.nativeapp.player.PrismPlayerHelpers.formatDurationMs(3_665_000L))
+    }
 }

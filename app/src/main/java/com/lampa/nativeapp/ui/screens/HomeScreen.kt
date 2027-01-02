@@ -72,6 +72,7 @@ import com.lampa.nativeapp.data.remote.TmdbApi
 import com.lampa.nativeapp.ui.components.EmptyOrErrorState
 import com.lampa.nativeapp.ui.components.LoadingCenter
 import com.lampa.nativeapp.ui.components.MediaCarouselRow
+import com.lampa.nativeapp.ui.state.HomeFeedController
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -94,27 +95,15 @@ fun HomeScreen(
     val pluginHomeRows by container.pluginBridge.pluginHomeRows.collectAsState()
     val strings = com.lampa.nativeapp.ui.i18n.LocalStrings.current
 
-    var rows by remember { mutableStateOf<List<ContentRow>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
-    var isRefreshing by remember { mutableStateOf(false) }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
+    val feedController = remember(container) { HomeFeedController(container) }
+    val feedState by feedController.state.collectAsState()
+    val rows = feedState.rows
+    val heroItems = feedState.heroItems
+    val isLoading = feedState.isLoading
+    val isRefreshing = feedState.isRefreshing
+    val errorMsg = feedState.errorMessage
 
     val scope = rememberCoroutineScope()
-
-    suspend fun loadData(refresh: Boolean = false) {
-        if (refresh) isRefreshing = true else isLoading = true
-        errorMsg = null
-        runCatching {
-            container.repository.loadHomeScreenRows()
-        }.onSuccess { loaded ->
-            rows = loaded
-            if (loaded.isEmpty()) errorMsg = "Не удалось загрузить каталог"
-        }.onFailure { e ->
-            errorMsg = e.localizedMessage ?: "Ошибка сети"
-        }
-        isLoading = false
-        isRefreshing = false
-    }
 
     LaunchedEffect(
         settings.catalogSource,
@@ -124,7 +113,7 @@ fun HomeScreen(
         settings.cubDomain,
         settings.homeRowOrder
     ) {
-        loadData(refresh = false)
+        feedController.load(refresh = false)
     }
 
     Scaffold(
@@ -176,7 +165,7 @@ fun HomeScreen(
     ) { innerPadding ->
         PullToRefreshBox(
             isRefreshing = isRefreshing,
-            onRefresh = { scope.launch { loadData(refresh = true) } },
+            onRefresh = { scope.launch { feedController.load(refresh = true) } },
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
@@ -187,12 +176,9 @@ fun HomeScreen(
                     title = strings.noConnection,
                     subtitle = errorMsg.orEmpty(),
                     isError = true,
-                    onRetry = { scope.launch { loadData(refresh = false) } }
+                    onRetry = { scope.launch { feedController.load(refresh = false) } }
                 )
                 else -> {
-                    val heroItems = remember(rows) {
-                        rows.firstOrNull()?.items?.filter { !it.backdropPath.isNullOrBlank() }?.take(6).orEmpty()
-                    }
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = 24.dp)
