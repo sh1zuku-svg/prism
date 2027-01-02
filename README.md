@@ -8,6 +8,7 @@
 
 [![Android CI](https://github.com/sh1zuku-svg/prism/actions/workflows/android-ci.yml/badge.svg)](https://github.com/sh1zuku-svg/prism/actions/workflows/android-ci.yml)
 [![Release](https://img.shields.io/github/v/release/sh1zuku-svg/prism?color=f5b841&label=Release)](https://github.com/sh1zuku-svg/prism/releases/latest)
+[![Prism Desktop](https://img.shields.io/badge/PC%20Version-Windows%20%7C%20Linux-0078D4?logo=windows&logoColor=white)](https://github.com/sh1zuku-svg/prism-desktop)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org/)
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)](https://developer.android.com/jetpack/compose)
 [![MinSDK](https://img.shields.io/badge/Min%20SDK-24%20(Android%207.0)-3DDC84?logo=android&logoColor=white)](https://developer.android.com/)
@@ -28,6 +29,8 @@
 
 All core Lampa integrations — **TMDB**, **CUB**, **TorrServer**, **Jackett / Prowlarr**, and **Lampa JS plugins** — remain compatible and configurable natively.
 
+> **Looking for the PC version?** **[Prism Desktop](https://github.com/sh1zuku-svg/prism-desktop)** is the official native desktop companion for **Windows 10/11** and **Linux** — featuring Phone ↔ PC **LAN Cast**, mobile **Remote Control**, and direct **Wi-Fi Sync**.
+
 ---
 
 ## Key Features
@@ -45,6 +48,23 @@ All core Lampa integrations — **TMDB**, **CUB**, **TorrServer**, **Jackett / P
   - Headless [`PluginBridge`](app/src/main/java/com/lampa/nativeapp/plugin/PluginBridge.kt) with OkHttp CORS proxy for Lampa JS plugins + searchable CUB Extensions Store.
   - Built-in **GitHub Releases auto-updater** with trilingual changelogs and persistent APK signing.
   - Parental PIN protection for Settings & Extensions, custom menu layout, and App Links (`lampa.mx`, `themoviedb.org`).
+
+---
+
+## Prism Desktop (PC Version — Windows & Linux)
+
+Prefer watching on a big monitor or TV-connected PC? **[Prism Desktop](https://github.com/sh1zuku-svg/prism-desktop)** is the official cross-platform desktop client built with **C# / .NET 8**, **Avalonia UI**, and hardware-accelerated **`libmpv`**.
+
+- **Cross-Platform Native Releases:**
+  - **Windows 10 / 11:** Native Mica / Acrylic Fluent UI (`.exe` installer & portable `.zip`), Windows SMTC media keys, Microsoft Edge WebView2 for Lampa JS plugins, and Discord Rich Presence.
+  - **Linux (X11 / Wayland / SteamOS):** OpenGL `libmpv` rendering with `.AppImage`, `.deb`, and `.tar.gz` packages plus Discord Rich Presence.
+- **Seamless Phone ↔ PC Synergy:**
+  - **LAN Cast to PC:** Auto-discover Prism Desktop over local Wi-Fi and send movies or torrent streams straight from your phone to your computer screen.
+  - **Mobile Remote Control:** Use Prism Android as a live remote for the PC player (`Play/Pause`, seek, volume, episode switching, fullscreen, or stop).
+  - **Direct Wi-Fi Sync:** Sync bookmarks, watch timelines, and app settings directly between Android and PC without intermediate accounts.
+- **Feature Parity:** Embedded `TorrServer` + server profiles, Jackett/JacRed/Prowlarr, Smart Downloads, **AniSkip**, Night Mode DRC audio, Sleep Timer, **Trakt.tv**, **Shikimori**, and Watch Statistics in `English`, `Russian`, and `Ukrainian`.
+
+> Download the latest PC builds in **[Prism Desktop Releases](https://github.com/sh1zuku-svg/prism-desktop/releases/latest)**.
 
 ---
 
@@ -89,5 +109,5 @@ Pre-built APKs are published automatically in [GitHub Releases](https://github.c
 
 ## О проекте (RU) / Про проєкт (UA)
 
-- **RU:** **Prism** — это современное, полностью нативное переосмысление **Lampa** под смартфоны на Android (Kotlin, Jetpack Compose, Material You, Media3 + FFmpeg). В отличие от официальной веб-обёртки, приложение написано с нуля специально для мобильных экранов и поддерживает TMDB, CUB, TorrServer, Jackett/Prowlarr, JS-плагины, PiP, жесты плеера, офлайн-загрузки, виджет рабочего стола и автообновления с GitHub.
-- **UA:** **Prism** — це сучасне, повністю нативне переосмислення **Lampa** для смартфонів на Android (Kotlin, Jetpack Compose, Material You, Media3 + FFmpeg). Додаток створений з нуля спеціально для мобільного користування та підтримує TMDB, CUB, TorrServer, Jackett/Prowlarr, JS-плагіни, PiP, жести плеєра, офлайн-завантаження, віджет робочого столу й автооновлення з GitHub.
+- **RU:** **Prism** — это современное, полностью нативное переосмысление **Lampa** под смартфоны на Android (Kotlin, Jetpack Compose, Material You, Media3 + FFmpeg). В отличие от официальной веб-обёртки, приложение написано с нуля специально для мобильных экранов и поддерживает TMDB, CUB, TorrServer, Jackett/Prowlarr, JS-плагины, PiP, жесты плеера, офлайн-загрузки, виджет рабочего стола и автообновления с GitHub. Также доступна версия для ПК — **[Prism Desktop](https://github.com/sh1zuku-svg/prism-desktop)** (Windows 10/11 и Linux) с отправкой видео по LAN с телефона на компьютер, удалённым управлением плеером и Wi-Fi синхронизацией.
+- **UA:** **Prism** — це сучасне, повністю нативне переосмислення **Lampa** для смартфонів на Android (Kotlin, Jetpack Compose, Material You, Media3 + FFmpeg). Додаток створений з нуля спеціально для мобільного користування та підтримує TMDB, CUB, TorrServer, Jackett/Prowlarr, JS-плагіни, PiP, жести плеєра, офлайн-завантаження, віджет робочого столу й автооновлення з GitHub. Також доступна версія для ПК — **[Prism Desktop](https://github.com/sh1zuku-svg/prism-desktop)** (Windows 10/11 та Linux) із відправленням відео по LAN зі смартфона на комп'ютер, віддаленим керуванням плеєром і Wi-Fi синхронізацією.
