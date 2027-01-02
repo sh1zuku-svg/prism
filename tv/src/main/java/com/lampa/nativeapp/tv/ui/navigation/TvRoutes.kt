@@ -9,6 +9,7 @@ object TvRoutes {
     const val CATALOG = "tv_catalog"
     const val BOOKMARKS = "tv_bookmarks"
     const val HISTORY = "tv_history"
+    const val TIMETABLE = "tv_timetable"
     const val ACCOUNT = "tv_account"
     const val SETTINGS = "tv_settings"
 

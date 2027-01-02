@@ -136,4 +136,41 @@ class PrismLanServerTest {
             server.stop()
         }
     }
+
+    @Test
+    fun `web remote root and index return html containing PRISM and remote endpoint`() {
+        val server = PrismLanServer(
+            deviceName = "Living Room TV",
+            httpPort = 0,
+            discoveryPort = -1,
+            handler = object : PrismLanHandler {
+                override fun getStatus(): LanRemoteStatus = LanRemoteStatus()
+                override fun onPlay(payload: LanPlayPayload) {}
+                override fun onRemoteCommand(action: String, value: Long) {}
+                override suspend fun onSyncExport(): String = "{}"
+                override suspend fun onSyncImport(backupJson: String): Triple<Int, Int, Int> = Triple(0, 0, 0)
+            }
+        )
+
+        try {
+            server.start()
+            val port = server.actualHttpPort
+            val client = OkHttpClient()
+            val baseUrl = "http://127.0.0.1:$port"
+
+            listOf("/", "/index.html").forEach { path ->
+                client.newCall(Request.Builder().url("$baseUrl$path").get().build()).execute().use { resp ->
+                    assertEquals(200, resp.code)
+                    val contentType = resp.header("Content-Type").orEmpty()
+                    assertTrue("Expected text/html for $path, got $contentType", contentType.startsWith("text/html"))
+                    val html = resp.body!!.string()
+                    assertTrue(html.contains("PRISM"))
+                    assertTrue(html.contains("/remote"))
+                    assertTrue(html.contains("Living Room TV"))
+                }
+            }
+        } finally {
+            server.stop()
+        }
+    }
 }

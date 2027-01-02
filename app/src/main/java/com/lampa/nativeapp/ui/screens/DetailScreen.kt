@@ -558,6 +558,14 @@ fun DetailScreen(
                                 Text("Реакция")
                             }
                         }
+
+                        OutlinedButton(
+                            onClick = { showPcCastDialog = true }
+                        ) {
+                            Icon(Icons.Rounded.Computer, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(strings.sendToPcOrTv)
+                        }
                     }
 
                     val completedDownload = cardDownloads.firstOrNull { it.status == DownloadStatus.COMPLETED }

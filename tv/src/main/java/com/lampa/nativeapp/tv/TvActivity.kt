@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MovieFilter
@@ -84,6 +85,7 @@ import com.lampa.nativeapp.tv.ui.screens.TvHomeScreen
 import com.lampa.nativeapp.tv.ui.screens.TvPlayerScreen
 import com.lampa.nativeapp.tv.ui.screens.TvSearchScreen
 import com.lampa.nativeapp.tv.ui.screens.TvSettingsScreen
+import com.lampa.nativeapp.tv.ui.screens.TvTimetableScreen
 import com.lampa.nativeapp.tv.ui.screens.TvTorrentsScreen
 import com.lampa.nativeapp.tv.ui.theme.PrismTvTheme
 import kotlinx.coroutines.launch
@@ -252,6 +254,7 @@ private fun PrismTvApp(
         TvDrawerItem(TvRoutes.HOME, strings.navHome, Icons.Rounded.Home),
         TvDrawerItem(TvRoutes.SEARCH, strings.navSearch, Icons.Rounded.Search),
         TvDrawerItem(TvRoutes.CATALOG, strings.navCatalog, Icons.Rounded.MovieFilter),
+        TvDrawerItem(TvRoutes.TIMETABLE, strings.timetableTitle, Icons.Rounded.CalendarMonth),
         TvDrawerItem(TvRoutes.BOOKMARKS, strings.navBookmarks, Icons.Rounded.Bookmark),
         TvDrawerItem(TvRoutes.HISTORY, "История", Icons.Rounded.History),
         TvDrawerItem(TvRoutes.ACCOUNT, "Аккаунт", Icons.Rounded.AccountCircle),
@@ -306,6 +309,14 @@ private fun PrismTvApp(
                 }
                 composable(TvRoutes.CATALOG) {
                     TvCatalogScreen(
+                        container = container,
+                        onOpenDetail = { mType, itemId ->
+                            navController.navigate(TvRoutes.detail(mType, itemId))
+                        }
+                    )
+                }
+                composable(TvRoutes.TIMETABLE) {
+                    TvTimetableScreen(
                         container = container,
                         onOpenDetail = { mType, itemId ->
                             navController.navigate(TvRoutes.detail(mType, itemId))

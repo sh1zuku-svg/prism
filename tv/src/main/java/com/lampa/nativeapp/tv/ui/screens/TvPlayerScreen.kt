@@ -4,6 +4,7 @@ import android.app.Activity
 import android.graphics.Color as AndroidColor
 import android.media.AudioManager
 import android.content.Context
+import android.net.Uri
 import android.util.TypedValue
 import android.view.KeyEvent
 import android.view.SurfaceView
@@ -48,6 +49,7 @@ import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Subtitles
@@ -65,6 +67,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -105,6 +108,8 @@ import com.lampa.nativeapp.data.model.AppSettings
 import com.lampa.nativeapp.data.model.MediaType
 import com.lampa.nativeapp.data.model.ResumeMode
 import com.lampa.nativeapp.data.remote.LanRemoteStatus
+import com.lampa.nativeapp.data.remote.OnlineSubtitleClient
+import com.lampa.nativeapp.data.remote.OnlineSubtitleItem
 import com.lampa.nativeapp.player.AfrHelper
 import com.lampa.nativeapp.player.CleanGainAudioProcessor
 import com.lampa.nativeapp.player.PrismExoPlayerFactory
@@ -112,12 +117,16 @@ import com.lampa.nativeapp.player.PrismExternalPlayer
 import com.lampa.nativeapp.player.PrismPlaybackTracker
 import com.lampa.nativeapp.player.PrismPlayerHelpers
 import com.lampa.nativeapp.player.PrismTrackOption
+import com.lampa.nativeapp.player.SubtitleSyncHelper
 import com.lampa.nativeapp.tv.remote.TvRemoteBus
 import com.lampa.nativeapp.tv.ui.components.TvLoadingCenter
+import com.lampa.nativeapp.ui.i18n.LocalStrings
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -241,6 +250,17 @@ private fun TvPlayerContent(
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
 
+    val strings = LocalStrings.current
+    val scope = rememberCoroutineScope()
+    var externalSubUri by remember(currentItem.streamUrl) { mutableStateOf<Uri?>(null) }
+    var activeExternalSubUri by remember(currentItem.streamUrl) { mutableStateOf<Uri?>(null) }
+    var subtitleOffsetMs by remember(currentItem.streamUrl) { mutableLongStateOf(0L) }
+    var onlineSubsLoading by remember(currentItem.streamUrl) { mutableStateOf(false) }
+    var onlineSubsSearched by remember(currentItem.streamUrl) { mutableStateOf(false) }
+    var onlineSubsResults by remember(currentItem.streamUrl) { mutableStateOf<List<OnlineSubtitleItem>>(emptyList()) }
+    var downloadingSubId by remember(currentItem.streamUrl) { mutableStateOf<String?>(null) }
+    var activeOnlineSubId by remember(currentItem.streamUrl) { mutableStateOf<String?>(null) }
+
     val aniSkipIntervals by tracker.aniSkipIntervals.collectAsState()
     val liveStats by tracker.liveStats.collectAsState()
 
@@ -257,6 +277,24 @@ private fun TvPlayerContent(
             lastInteractionMs = current
             nowMs = current
         }
+    }
+
+    fun applyExternalSubtitle(subUri: Uri) {
+        val resumePos = player.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = player.playWhenReady || player.isPlaying
+        player.setMediaItem(
+            PrismPlayerHelpers.buildMediaItem(currentItem.streamUrl, currentItem.title, subUri),
+            false
+        )
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .build()
+        player.prepare()
+        if (resumePos > 0L) {
+            player.seekTo(resumePos)
+        }
+        player.playWhenReady = wasPlaying
     }
 
     fun launchExternalPlayer() {
@@ -340,7 +378,7 @@ private fun TvPlayerContent(
         val saved = if (cardId > 0) container.repository.getTimeline(key) else null
         val savedPos = saved?.positionMs?.takeIf { it > 10_000L && saved.percent < 92 }
 
-        val mediaItem = PrismPlayerHelpers.buildMediaItem(currentItem.streamUrl, currentItem.title)
+        val mediaItem = PrismPlayerHelpers.buildMediaItem(currentItem.streamUrl, currentItem.title, activeExternalSubUri)
         player.setMediaItem(mediaItem)
         player.prepare()
         if (savedPos != null) {
@@ -1342,6 +1380,175 @@ private fun TvPlayerContent(
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
                                             Text(opt.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+
+                                externalSubUri?.let { baseUri ->
+                                    item("subtitle_sync_section") {
+                                        Column(
+                                            modifier = Modifier.padding(top = 6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            val sign = if (subtitleOffsetMs > 0L) "+" else ""
+                                            Text(
+                                                text = "${strings.subtitleSync}: $sign${String.format(Locale.US, "%.1f", subtitleOffsetMs / 1000f)}с",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = Color.White.copy(alpha = 0.78f)
+                                            )
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        touchOsd(true)
+                                                        val nextOffset = subtitleOffsetMs - 500L
+                                                        scope.launch {
+                                                            val shifted = if (nextOffset == 0L) {
+                                                                baseUri
+                                                            } else {
+                                                                withContext(Dispatchers.IO) {
+                                                                    SubtitleSyncHelper.createShiftedSubtitleFile(context, baseUri, nextOffset)
+                                                                } ?: baseUri
+                                                            }
+                                                            subtitleOffsetMs = nextOffset
+                                                            activeExternalSubUri = shifted
+                                                            applyExternalSubtitle(shifted)
+                                                        }
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                                ) {
+                                                    Text("-0.5с", maxLines = 1, softWrap = false)
+                                                }
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        touchOsd(true)
+                                                        val nextOffset = subtitleOffsetMs + 500L
+                                                        scope.launch {
+                                                            val shifted = if (nextOffset == 0L) {
+                                                                baseUri
+                                                            } else {
+                                                                withContext(Dispatchers.IO) {
+                                                                    SubtitleSyncHelper.createShiftedSubtitleFile(context, baseUri, nextOffset)
+                                                                } ?: baseUri
+                                                            }
+                                                            subtitleOffsetMs = nextOffset
+                                                            activeExternalSubUri = shifted
+                                                            applyExternalSubtitle(shifted)
+                                                        }
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                                ) {
+                                                    Text("+0.5с", maxLines = 1, softWrap = false)
+                                                }
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        touchOsd(true)
+                                                        subtitleOffsetMs = 0L
+                                                        activeExternalSubUri = baseUri
+                                                        applyExternalSubtitle(baseUri)
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                                ) {
+                                                    Text("Сброс", maxLines = 1, softWrap = false)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (cardId > 0) {
+                                    item("online_subtitles_header") {
+                                        Column(
+                                            modifier = Modifier.padding(top = 6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = strings.onlineSubtitles,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = Color.White.copy(alpha = 0.78f)
+                                            )
+                                            Button(
+                                                onClick = {
+                                                    if (onlineSubsLoading) return@Button
+                                                    touchOsd(true)
+                                                    scope.launch {
+                                                        onlineSubsLoading = true
+                                                        onlineSubsResults = OnlineSubtitleClient.search(
+                                                            tmdbId = cardId,
+                                                            mediaType = mediaType,
+                                                            season = currentItem.season,
+                                                            episode = currentItem.episode
+                                                        )
+                                                        onlineSubsSearched = true
+                                                        onlineSubsLoading = false
+                                                    }
+                                                },
+                                                enabled = !onlineSubsLoading,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Search,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(
+                                                    text = if (onlineSubsLoading) "Поиск субтитров..." else "Найти субтитры (Wyzie)",
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    if (onlineSubsSearched && !onlineSubsLoading && onlineSubsResults.isEmpty()) {
+                                        item("online_subtitles_empty") {
+                                            Text(
+                                                text = "Субтитры не найдены",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = Color.White.copy(alpha = 0.68f)
+                                            )
+                                        }
+                                    } else if (onlineSubsResults.isNotEmpty()) {
+                                        items(
+                                            items = onlineSubsResults.take(15),
+                                            key = { "wyzie_${it.id}" }
+                                        ) { sub ->
+                                            val isDownloading = downloadingSubId == sub.id
+                                            val isLoaded = activeOnlineSubId == sub.id
+                                            val label = buildString {
+                                                append(sub.displayName.ifBlank { sub.language })
+                                                if (sub.language.isNotBlank()) append(" (${sub.language.uppercase()})")
+                                                if (sub.isHearingImpaired) append(" [HI]")
+                                                if (isDownloading) append(" • Загрузка...")
+                                            }
+                                            FilterChip(
+                                                selected = isLoaded,
+                                                enabled = downloadingSubId == null,
+                                                onClick = {
+                                                    touchOsd(true)
+                                                    scope.launch {
+                                                        downloadingSubId = sub.id
+                                                        val uri = OnlineSubtitleClient.downloadToCache(context, sub)
+                                                        downloadingSubId = null
+                                                        if (uri != null) {
+                                                            externalSubUri = uri
+                                                            activeExternalSubUri = uri
+                                                            activeOnlineSubId = sub.id
+                                                            subtitleOffsetMs = 0L
+                                                            applyExternalSubtitle(uri)
+                                                            Toast.makeText(context, "Субтитры подключены", Toast.LENGTH_SHORT).show()
+                                                        } else {
+                                                            Toast.makeText(context, "Не удалось загрузить субтитры", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                    }
+                                                },
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text(label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            }
                                         }
                                     }
                                 }

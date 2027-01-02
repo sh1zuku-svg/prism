@@ -820,6 +820,20 @@ fun TvDetailScreen(
             }
         }
 
+        if (d.collectionItems.isNotEmpty()) {
+            item("tv_collection") {
+                TvCarouselRow(
+                    row = ContentRow(
+                        id = "col_${d.item.id}",
+                        title = d.collectionTitle.ifBlank { strings.franchiseTitle },
+                        items = d.collectionItems
+                    ),
+                    settings = settings,
+                    onItemClick = { onOpenDetail(it.mediaType, it.id) }
+                )
+            }
+        }
+
         if (d.recommendations.isNotEmpty()) {
             item("tv_rec") {
                 TvCarouselRow(

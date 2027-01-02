@@ -135,7 +135,15 @@ data class PrismStrings(
     val wifiSyncToPc: String,
     val wifiSyncFromPc: String,
     val wifiSyncDone: String,
-    val watchStatsTitle: String
+    val watchStatsTitle: String,
+    val moodPickerTitle: String,
+    val moodSpin: String,
+    val moodSpinAgain: String,
+    val timetableTitle: String,
+    val franchiseTitle: String,
+    val onlineSubtitles: String,
+    val subtitleSync: String,
+    val sendToPcOrTv: String
 )
 
 val RuStrings = PrismStrings(
@@ -269,7 +277,15 @@ val RuStrings = PrismStrings(
     wifiSyncToPc = "На ПК",
     wifiSyncFromPc = "С ПК",
     wifiSyncDone = "Синхронизация завершена",
-    watchStatsTitle = "Статистика просмотра"
+    watchStatsTitle = "Статистика просмотра",
+    moodPickerTitle = "Что посмотреть?",
+    moodSpin = "Подобрать",
+    moodSpinAgain = "Крутить ещё",
+    timetableTitle = "Календарь серий",
+    franchiseTitle = "Франшиза",
+    onlineSubtitles = "Онлайн-субтитры",
+    subtitleSync = "Сдвиг субтитров",
+    sendToPcOrTv = "На ПК / ТВ"
 )
 
 val UkStrings = PrismStrings(
@@ -403,7 +419,15 @@ val UkStrings = PrismStrings(
     wifiSyncToPc = "На ПК",
     wifiSyncFromPc = "З ПК",
     wifiSyncDone = "Синхронізацію завершено",
-    watchStatsTitle = "Статистика перегляду"
+    watchStatsTitle = "Статистика перегляду",
+    moodPickerTitle = "Що подивитися?",
+    moodSpin = "Підібрати",
+    moodSpinAgain = "Крутити ще",
+    timetableTitle = "Календар серій",
+    franchiseTitle = "Франшиза",
+    onlineSubtitles = "Онлайн-субтитри",
+    subtitleSync = "Зсув субтитрів",
+    sendToPcOrTv = "На ПК / ТВ"
 )
 
 val EnStrings = PrismStrings(
@@ -537,7 +561,15 @@ val EnStrings = PrismStrings(
     wifiSyncToPc = "To PC",
     wifiSyncFromPc = "From PC",
     wifiSyncDone = "Sync completed",
-    watchStatsTitle = "Watch Statistics"
+    watchStatsTitle = "Watch Statistics",
+    moodPickerTitle = "What to watch?",
+    moodSpin = "Surprise me",
+    moodSpinAgain = "Spin again",
+    timetableTitle = "Episode Calendar",
+    franchiseTitle = "Collection",
+    onlineSubtitles = "Online Subtitles",
+    subtitleSync = "Subtitle Sync",
+    sendToPcOrTv = "Cast to PC / TV"
 )
 
 fun stringsFor(langCode: String): PrismStrings = when (langCode.lowercase()) {

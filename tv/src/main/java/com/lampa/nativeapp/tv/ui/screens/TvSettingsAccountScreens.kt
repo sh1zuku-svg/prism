@@ -337,6 +337,9 @@ fun TvAccountScreen(container: AppContainer) {
                     } else {
                         localIps.joinToString(", ") { "$it:${PrismLanServer.DEFAULT_HTTP_PORT}" }
                     }
+                    val webRemoteUrl = localIps.firstOrNull()?.let {
+                        "http://$it:${PrismLanServer.DEFAULT_HTTP_PORT}"
+                    } ?: "http://<ip>:${PrismLanServer.DEFAULT_HTTP_PORT}"
                     Text(
                         text = if (lanRunning) {
                             "Сервер активен ($ipText). Откройте в Prism на телефоне «Отправить на ТВ» или «Пульт и Wi-Fi синхронизация» — телевизор появится автоматически."
@@ -345,6 +348,12 @@ fun TvAccountScreen(container: AppContainer) {
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (lanRunning) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "Веб-пульт в браузере: $webRemoteUrl",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = if (lanRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -670,10 +679,19 @@ fun TvSettingsScreen(container: AppContainer) {
                 } else {
                     localIps.joinToString(", ") { "$it:${PrismLanServer.DEFAULT_HTTP_PORT}" }
                 }
+                val webRemoteUrl = localIps.firstOrNull()?.let {
+                    "http://$it:${PrismLanServer.DEFAULT_HTTP_PORT}"
+                } ?: "http://<ip>:${PrismLanServer.DEFAULT_HTTP_PORT}"
                 Text(
                     text = if (lanRunning) "LAN-приёмник активен: $ipSummary" else "LAN-приёмник остановлен",
                     style = MaterialTheme.typography.bodyMedium,
                     color = if (lanRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "Веб-пульт в браузере: $webRemoteUrl",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = if (lanRunning) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
