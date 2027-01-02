@@ -14,6 +14,8 @@ import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,39 +23,38 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
-import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Audiotrack
-import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -117,7 +118,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
+
+private enum class PlayerSideTab(val label: String) {
+    AUDIO("Звук"),
+    SUBTITLES("Субтитры"),
+    EPISODES("Серии"),
+    SETTINGS("Опции")
+}
 
 @OptIn(UnstableApi::class, ExperimentalLayoutApi::class)
 @Composable
@@ -224,23 +234,29 @@ private fun TvPlayerContent(
     var nightMode by remember(initialSettings.nightModeAudio) { mutableStateOf(initialSettings.nightModeAudio) }
     var sleepTimerRemainingSec by remember { mutableIntStateOf(0) }
 
-    var showAudioDialog by remember { mutableStateOf(false) }
-    var showSubtitleDialog by remember { mutableStateOf(false) }
-    var showEpisodesDialog by remember { mutableStateOf(false) }
-    var showSleepDialog by remember { mutableStateOf(false) }
+    var activeSideTab by remember { mutableStateOf<PlayerSideTab?>(null) }
+    var lastSideTab by remember { mutableStateOf(PlayerSideTab.AUDIO) }
     var resumePromptPos by remember { mutableStateOf<Long?>(null) }
     var nextEpisodeCountdown by remember { mutableIntStateOf(-1) }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
 
     val aniSkipIntervals by tracker.aniSkipIntervals.collectAsState()
     val liveStats by tracker.liveStats.collectAsState()
 
     val rootFocusRequester = remember { FocusRequester() }
     val playPauseFocusRequester = remember { FocusRequester() }
+    val sideSheetFocusRequester = remember { FocusRequester() }
+    val resumeConfirmFocusRequester = remember { FocusRequester() }
     val errorRetryFocusRequester = remember { FocusRequester() }
 
     fun touchOsd(visible: Boolean = true) {
         showOsd = visible
-        if (visible) lastInteractionMs = System.currentTimeMillis()
+        if (visible) {
+            val current = System.currentTimeMillis()
+            lastInteractionMs = current
+            nowMs = current
+        }
     }
 
     fun launchExternalPlayer() {
@@ -428,6 +444,7 @@ private fun TvPlayerContent(
         var tick = 0
         while (isActive) {
             tick++
+            nowMs = System.currentTimeMillis()
             val pos = player.currentPosition.coerceAtLeast(0L)
             val dur = player.duration.coerceAtLeast(0L)
             positionMs = pos
@@ -487,8 +504,7 @@ private fun TvPlayerContent(
                 settings = settings
             )
 
-            val modalOpen = showAudioDialog || showSubtitleDialog || showEpisodesDialog || showSleepDialog ||
-                resumePromptPos != null || playerError != null
+            val modalOpen = activeSideTab != null || resumePromptPos != null || playerError != null
             if (showOsd && isPlaying && !modalOpen &&
                 System.currentTimeMillis() - lastInteractionMs > 5500L
             ) {
@@ -498,10 +514,20 @@ private fun TvPlayerContent(
         }
     }
 
-    LaunchedEffect(showOsd, playerError) {
+    LaunchedEffect(activeSideTab) {
+        activeSideTab?.let { lastSideTab = it }
+    }
+
+    LaunchedEffect(showOsd, playerError, activeSideTab, resumePromptPos) {
         if (playerError != null) {
             delay(60L)
             runCatching { errorRetryFocusRequester.requestFocus() }
+        } else if (resumePromptPos != null) {
+            delay(60L)
+            runCatching { resumeConfirmFocusRequester.requestFocus() }
+        } else if (activeSideTab != null) {
+            delay(60L)
+            runCatching { sideSheetFocusRequester.requestFocus() }
         } else if (showOsd) {
             delay(60L)
             runCatching { playPauseFocusRequester.requestFocus() }
@@ -511,10 +537,14 @@ private fun TvPlayerContent(
     }
 
     BackHandler {
-        if (showOsd) {
-            showOsd = false
-        } else {
-            onBack()
+        when {
+            activeSideTab != null -> {
+                touchOsd(true)
+                activeSideTab = null
+            }
+            resumePromptPos != null -> resumePromptPos = null
+            showOsd -> showOsd = false
+            else -> onBack()
         }
     }
 
@@ -568,11 +598,11 @@ private fun TvPlayerContent(
                     }
                     KeyEvent.KEYCODE_CAPTIONS -> {
                         touchOsd(true)
-                        showSubtitleDialog = true
+                        activeSideTab = PlayerSideTab.SUBTITLES
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                        if (!showOsd) {
+                        if (!showOsd && activeSideTab == null && resumePromptPos == null) {
                             if (player.isPlaying) player.pause() else player.play()
                             touchOsd(true)
                             true
@@ -582,7 +612,7 @@ private fun TvPlayerContent(
                         }
                     }
                     KeyEvent.KEYCODE_DPAD_LEFT -> {
-                        if (!showOsd) {
+                        if (!showOsd && activeSideTab == null && resumePromptPos == null) {
                             triggerSeekBy(-rewindStepMs)
                             true
                         } else {
@@ -591,7 +621,7 @@ private fun TvPlayerContent(
                         }
                     }
                     KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        if (!showOsd) {
+                        if (!showOsd && activeSideTab == null && resumePromptPos == null) {
                             triggerSeekBy(rewindStepMs)
                             true
                         } else {
@@ -601,7 +631,7 @@ private fun TvPlayerContent(
                     }
                     KeyEvent.KEYCODE_DPAD_UP -> {
                         val active = tracker.activeIntervalAt(player.currentPosition)
-                        if (!showOsd && active != null) {
+                        if (!showOsd && activeSideTab == null && resumePromptPos == null && active != null) {
                             tracker.markAutoSkippedIfEligible(active)
                             player.seekTo(active.endMs)
                             true
@@ -682,7 +712,7 @@ private fun TvPlayerContent(
         }
 
         // Scrub indicator badge when seeking while OSD is hidden
-        seekHudLabel?.takeIf { !showOsd }?.let { hud ->
+        seekHudLabel?.takeIf { !showOsd && activeSideTab == null }?.let { hud ->
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 colors = SurfaceDefaults.colors(containerColor = Color.Black.copy(alpha = 0.8f)),
@@ -701,7 +731,7 @@ private fun TvPlayerContent(
         }
 
         val activeSkip = remember(positionMs, aniSkipIntervals) { tracker.activeIntervalAt(positionMs) }
-        if (activeSkip != null && !showOsd && playerError == null) {
+        if (activeSkip != null && !showOsd && activeSideTab == null && playerError == null) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 colors = SurfaceDefaults.colors(containerColor = MaterialTheme.colorScheme.primary),
@@ -802,26 +832,55 @@ private fun TvPlayerContent(
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (sleepTimerRemainingSec > 0) {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                colors = SurfaceDefaults.colors(containerColor = Color.White.copy(alpha = 0.16f))
-                            ) {
+                    val currentClockText = remember(nowMs) { timeFormatter.format(Date(nowMs)) }
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (sleepTimerRemainingSec > 0) {
+                                val sleepLabel = if (sleepTimerRemainingSec < 60) {
+                                    "Сон: ${sleepTimerRemainingSec}с"
+                                } else {
+                                    "Сон: ${(sleepTimerRemainingSec + 59) / 60}м"
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    colors = SurfaceDefaults.colors(containerColor = Color.White.copy(alpha = 0.16f))
+                                ) {
+                                    Text(
+                                        text = sleepLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                            liveStats?.takeIf { it.downloadSpeedBytesPerSec > 0L }?.let { stats ->
+                                val mbps = stats.downloadSpeedBytesPerSec / (1024f * 1024f)
                                 Text(
-                                    text = "Сон: ${sleepTimerRemainingSec / 60}м",
+                                    text = String.format(Locale.US, "%.1f МБ/с • %d пиров", mbps, stats.activePeers),
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    color = Color.White.copy(alpha = 0.85f)
                                 )
                             }
-                        }
-                        liveStats?.takeIf { it.downloadSpeedBytesPerSec > 0L }?.let { stats ->
-                            val mbps = stats.downloadSpeedBytesPerSec / (1024f * 1024f)
                             Text(
-                                text = String.format(Locale.US, "%.1f МБ/с • %d пиров", mbps, stats.activePeers),
+                                text = currentClockText,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
+                        }
+                        if (durationMs > positionMs) {
+                            val remainingMs = ((durationMs - positionMs) / playbackSpeed.coerceAtLeast(0.25f)).toLong()
+                            val finishText = timeFormatter.format(Date(nowMs + remainingMs))
+                            Text(
+                                text = "Закончится в $finishText",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = Color.White.copy(alpha = 0.85f)
+                                color = Color.White.copy(alpha = 0.78f)
                             )
                         }
                     }
@@ -868,134 +927,679 @@ private fun TvPlayerContent(
                         )
                     }
 
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    val compactButtonPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Button(
-                            onClick = {
-                                touchOsd(true)
-                                if (player.isPlaying) player.pause() else player.play()
-                            },
-                            modifier = Modifier.focusRequester(playPauseFocusRequester)
-                        ) {
-                            Icon(
-                                imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = null
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (isPlaying) "Пауза" else "Играть")
+                        item("play_pause") {
+                            Button(
+                                onClick = {
+                                    touchOsd(true)
+                                    if (player.isPlaying) player.pause() else player.play()
+                                },
+                                contentPadding = compactButtonPadding,
+                                modifier = Modifier.focusRequester(playPauseFocusRequester)
+                            ) {
+                                Icon(
+                                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = if (isPlaying) "Пауза" else "Играть",
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
 
-                        OutlinedButton(onClick = {
-                            touchOsd(true)
-                            triggerSeekBy(-rewindStepMs)
-                        }) {
-                            Icon(Icons.Rounded.FastRewind, contentDescription = null)
-                            Spacer(Modifier.width(4.dp))
-                            Text("-${settings.rewindSeconds}с")
+                        item("rewind") {
+                            OutlinedButton(
+                                onClick = {
+                                    touchOsd(true)
+                                    triggerSeekBy(-rewindStepMs)
+                                },
+                                contentPadding = compactButtonPadding
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.FastRewind,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("-${settings.rewindSeconds}с", maxLines = 1, softWrap = false)
+                            }
                         }
 
-                        OutlinedButton(onClick = {
-                            touchOsd(true)
-                            triggerSeekBy(rewindStepMs)
-                        }) {
-                            Icon(Icons.Rounded.FastForward, contentDescription = null)
-                            Spacer(Modifier.width(4.dp))
-                            Text("+${settings.rewindSeconds}с")
+                        item("forward") {
+                            OutlinedButton(
+                                onClick = {
+                                    touchOsd(true)
+                                    triggerSeekBy(rewindStepMs)
+                                },
+                                contentPadding = compactButtonPadding
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.FastForward,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("+${settings.rewindSeconds}с", maxLines = 1, softWrap = false)
+                            }
                         }
 
                         activeSkip?.let { interval ->
-                            Button(onClick = {
-                                touchOsd(true)
-                                tracker.markAutoSkippedIfEligible(interval)
-                                player.seekTo(interval.endMs)
-                            }) {
-                                Text("Пропустить")
+                            item("aniskip") {
+                                Button(
+                                    onClick = {
+                                        touchOsd(true)
+                                        tracker.markAutoSkippedIfEligible(interval)
+                                        player.seekTo(interval.endMs)
+                                    },
+                                    contentPadding = compactButtonPadding
+                                ) {
+                                    Text("Пропустить", maxLines = 1, softWrap = false)
+                                }
                             }
                         }
 
                         if (currentIndex + 1 < playlist.size) {
-                            OutlinedButton(onClick = {
-                                tracker.saveOnEpisodeSwitchAsync(currentItem, player.currentPosition, player.duration)
-                                currentIndex += 1
-                            }) {
-                                Icon(Icons.Rounded.SkipNext, contentDescription = null)
+                            item("next_episode") {
+                                OutlinedButton(
+                                    onClick = {
+                                        touchOsd(true)
+                                        tracker.saveOnEpisodeSwitchAsync(currentItem, player.currentPosition, player.duration)
+                                        currentIndex += 1
+                                    },
+                                    contentPadding = compactButtonPadding
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SkipNext,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("След.", maxLines = 1, softWrap = false)
+                                }
+                            }
+                        }
+
+                        item("audio") {
+                            OutlinedButton(
+                                onClick = {
+                                    touchOsd(true)
+                                    activeSideTab = PlayerSideTab.AUDIO
+                                },
+                                contentPadding = compactButtonPadding
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Audiotrack,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
                                 Spacer(Modifier.width(4.dp))
-                                Text("След.")
+                                Text("Звук", maxLines = 1, softWrap = false)
+                            }
+                        }
+
+                        item("subtitles") {
+                            OutlinedButton(
+                                onClick = {
+                                    touchOsd(true)
+                                    activeSideTab = PlayerSideTab.SUBTITLES
+                                },
+                                contentPadding = compactButtonPadding
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Subtitles,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("Субтитры", maxLines = 1, softWrap = false)
                             }
                         }
 
                         if (playlist.size > 1) {
-                            OutlinedButton(onClick = {
-                                touchOsd(true)
-                                showEpisodesDialog = true
-                            }) {
-                                Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, contentDescription = null)
-                                Spacer(Modifier.width(4.dp))
-                                Text("Серии (${playlist.size})")
+                            item("episodes") {
+                                OutlinedButton(
+                                    onClick = {
+                                        touchOsd(true)
+                                        activeSideTab = PlayerSideTab.EPISODES
+                                    },
+                                    contentPadding = compactButtonPadding
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Серии", maxLines = 1, softWrap = false)
+                                }
                             }
                         }
 
-                        OutlinedButton(onClick = {
-                            touchOsd(true)
-                            showAudioDialog = true
-                        }) {
-                            Icon(Icons.Rounded.Audiotrack, contentDescription = null)
-                            Spacer(Modifier.width(4.dp))
-                            Text("Звук")
+                        item("settings") {
+                            OutlinedButton(
+                                onClick = {
+                                    touchOsd(true)
+                                    activeSideTab = PlayerSideTab.SETTINGS
+                                },
+                                contentPadding = compactButtonPadding
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Settings,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("Настройки", maxLines = 1, softWrap = false)
+                            }
                         }
 
-                        OutlinedButton(onClick = {
-                            touchOsd(true)
-                            showSubtitleDialog = true
-                        }) {
-                            Icon(Icons.Rounded.Subtitles, contentDescription = null)
-                            Spacer(Modifier.width(4.dp))
-                            Text("Субтитры")
-                        }
-
-                        OutlinedButton(onClick = {
-                            touchOsd(true)
-                            val speeds = listOf(1.0f, 1.25f, 1.5f, 2.0f, 0.75f)
-                            val next = speeds[(speeds.indexOf(playbackSpeed) + 1) % speeds.size]
-                            playbackSpeed = next
-                            player.playbackParameters = PlaybackParameters(next)
-                        }) {
-                            Icon(Icons.Rounded.Speed, contentDescription = null)
-                            Spacer(Modifier.width(4.dp))
-                            Text("${playbackSpeed}x")
-                        }
-
-                        OutlinedButton(onClick = {
-                            touchOsd(true)
-                            resizeModeIndex = (resizeModeIndex + 1) % resizeModes.size
-                        }) {
-                            Icon(Icons.Rounded.AspectRatio, contentDescription = null)
-                            Spacer(Modifier.width(4.dp))
-                            Text(resizeModes[resizeModeIndex].second)
-                        }
-
-                        OutlinedButton(onClick = {
-                            touchOsd(true)
-                            showSleepDialog = true
-                        }) {
-                            Icon(Icons.Rounded.Bedtime, contentDescription = null)
-                            Spacer(Modifier.width(4.dp))
-                            Text("Сон")
-                        }
-
-                        OutlinedButton(onClick = { launchExternalPlayer() }) {
-                            Icon(Icons.Rounded.OpenInNew, contentDescription = null)
-                            Spacer(Modifier.width(4.dp))
-                            Text("Внешний")
+                        item("external") {
+                            OutlinedButton(
+                                onClick = { launchExternalPlayer() },
+                                contentPadding = compactButtonPadding
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.OpenInNew,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("Внешний", maxLines = 1, softWrap = false)
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Error overlay always above OSD so Retry/External/Back stay reachable
+        // Unified Right Side Sheet drawer replacing playback AlertDialogs
+        AnimatedVisibility(
+            visible = activeSideTab != null && playerError == null,
+            enter = fadeIn() + slideInHorizontally { it / 2 },
+            exit = fadeOut() + slideOutHorizontally { it / 2 },
+            modifier = Modifier.align(Alignment.CenterEnd)
+        ) {
+            val currentTab = activeSideTab ?: lastSideTab
+            BackHandler(enabled = activeSideTab != null) {
+                touchOsd(true)
+                activeSideTab = null
+            }
+
+            Surface(
+                shape = RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp),
+                colors = SurfaceDefaults.colors(containerColor = Color(0xF0101219)),
+                modifier = Modifier
+                    .width(410.dp)
+                    .fillMaxHeight()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 22.dp, vertical = 22.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = when (currentTab) {
+                                PlayerSideTab.AUDIO -> "Звуковая дорожка и усиление"
+                                PlayerSideTab.SUBTITLES -> "Субтитры"
+                                PlayerSideTab.EPISODES -> "Серии (${playlist.size})"
+                                PlayerSideTab.SETTINGS -> "Настройки плеера"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                touchOsd(true)
+                                activeSideTab = null
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Закрыть",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(PlayerSideTab.entries) { tabItem ->
+                            val selected = tabItem == currentTab
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    touchOsd(true)
+                                    activeSideTab = tabItem
+                                },
+                                modifier = if (selected) Modifier.focusRequester(sideSheetFocusRequester) else Modifier
+                            ) {
+                                Text(tabItem.label, maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+
+                    when (currentTab) {
+                        PlayerSideTab.AUDIO -> {
+                            val audioOptions = remember(currentTracks) {
+                                PrismPlayerHelpers.extractTrackOptions(currentTracks, C.TRACK_TYPE_AUDIO)
+                            }
+                            LazyColumn(
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                item {
+                                    if (settings.hdmiPassthroughEnabled) {
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = SurfaceDefaults.colors(containerColor = Color.White.copy(alpha = 0.08f)),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = "Активен режим HDMI Passthrough — усиление и DRC отключены для передачи исходного потока.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.padding(12.dp)
+                                            )
+                                        }
+                                    } else {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text(
+                                                text = "Усиление и DRC",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = Color.White.copy(alpha = 0.75f)
+                                            )
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                listOf(0f to "0 дБ", 4f to "+4 дБ", 8f to "+8 дБ", 12f to "+12 дБ").forEach { (db, label) ->
+                                                    FilterChip(
+                                                        selected = boostDb == db,
+                                                        onClick = {
+                                                            touchOsd(true)
+                                                            boostDb = db
+                                                        }
+                                                    ) {
+                                                        Text(label, maxLines = 1, softWrap = false)
+                                                    }
+                                                }
+                                                FilterChip(
+                                                    selected = nightMode,
+                                                    onClick = {
+                                                        touchOsd(true)
+                                                        nightMode = !nightMode
+                                                    }
+                                                ) {
+                                                    Text("Ночной DRC: ${if (nightMode) "Вкл" else "Выкл"}", maxLines = 1, softWrap = false)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                item {
+                                    Text(
+                                        text = "Аудиодорожки",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = Color.White.copy(alpha = 0.75f),
+                                        modifier = Modifier.padding(top = 4.dp)
+                                    )
+                                }
+
+                                if (audioOptions.isEmpty()) {
+                                    item {
+                                        Text(
+                                            text = "Нет доступных аудиодорожек",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = Color.White.copy(alpha = 0.7f)
+                                        )
+                                    }
+                                } else {
+                                    items(audioOptions) { opt: PrismTrackOption ->
+                                        FilterChip(
+                                            selected = opt.isSelected,
+                                            enabled = opt.isSupported,
+                                            onClick = {
+                                                if (opt.isSupported) {
+                                                    touchOsd(true)
+                                                    PrismPlayerHelpers.selectTrack(player, opt)
+                                                    activeSideTab = null
+                                                }
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(opt.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        PlayerSideTab.SUBTITLES -> {
+                            val subOptions = remember(currentTracks) {
+                                PrismPlayerHelpers.extractTrackOptions(currentTracks, C.TRACK_TYPE_TEXT)
+                            }
+                            LazyColumn(
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                item {
+                                    FilterChip(
+                                        selected = subOptions.none { it.isSelected },
+                                        onClick = {
+                                            touchOsd(true)
+                                            player.trackSelectionParameters = player.trackSelectionParameters
+                                                .buildUpon()
+                                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                                                .build()
+                                            activeSideTab = null
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text("Отключить субтитры")
+                                    }
+                                }
+                                if (subOptions.isEmpty()) {
+                                    item {
+                                        Text(
+                                            text = "Дорожки субтитров не найдены",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = Color.White.copy(alpha = 0.7f)
+                                        )
+                                    }
+                                } else {
+                                    items(subOptions) { opt: PrismTrackOption ->
+                                        FilterChip(
+                                            selected = opt.isSelected,
+                                            onClick = {
+                                                touchOsd(true)
+                                                PrismPlayerHelpers.selectTrack(player, opt)
+                                                activeSideTab = null
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(opt.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        PlayerSideTab.EPISODES -> {
+                            LazyColumn(
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                itemsIndexed(playlist) { index, item ->
+                                    val epLabel = buildString {
+                                        if (item.season > 0 && item.episode > 0) {
+                                            append("S${item.season}E${item.episode} • ")
+                                        }
+                                        append(item.title)
+                                    }
+                                    FilterChip(
+                                        selected = index == currentIndex,
+                                        onClick = {
+                                            touchOsd(true)
+                                            tracker.saveOnEpisodeSwitchAsync(currentItem, player.currentPosition, player.duration)
+                                            currentIndex = index
+                                            activeSideTab = null
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(epLabel, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                        }
+
+                        PlayerSideTab.SETTINGS -> {
+                            LazyColumn(
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                item {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            text = "Скорость воспроизведения",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = Color.White.copy(alpha = 0.75f)
+                                        )
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { spd ->
+                                                FilterChip(
+                                                    selected = playbackSpeed == spd,
+                                                    onClick = {
+                                                        touchOsd(true)
+                                                        playbackSpeed = spd
+                                                        player.playbackParameters = PlaybackParameters(spd)
+                                                    }
+                                                ) {
+                                                    Text("${spd}x", maxLines = 1, softWrap = false)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                item {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            text = "Масштаб экрана",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = Color.White.copy(alpha = 0.75f)
+                                        )
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            resizeModes.forEachIndexed { idx, (_, label) ->
+                                                FilterChip(
+                                                    selected = resizeModeIndex == idx,
+                                                    onClick = {
+                                                        touchOsd(true)
+                                                        resizeModeIndex = idx
+                                                    }
+                                                ) {
+                                                    Text(label, maxLines = 1, softWrap = false)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                item {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        val sleepTitle = if (sleepTimerRemainingSec > 0) {
+                                            "Таймер сна (осталось ${(sleepTimerRemainingSec + 59) / 60} мин)"
+                                        } else {
+                                            "Таймер сна"
+                                        }
+                                        Text(
+                                            text = sleepTitle,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = Color.White.copy(alpha = 0.75f)
+                                        )
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            listOf(0 to "Выкл", 15 to "15м", 30 to "30м", 45 to "45м", 60 to "60м").forEach { (mins, label) ->
+                                                val selected = (mins == 0 && sleepTimerRemainingSec == 0) ||
+                                                    (mins > 0 && sleepTimerRemainingSec in ((mins - 1) * 60 + 1)..(mins * 60))
+                                                FilterChip(
+                                                    selected = selected,
+                                                    onClick = {
+                                                        touchOsd(true)
+                                                        sleepTimerRemainingSec = mins * 60
+                                                    }
+                                                ) {
+                                                    Text(label, maxLines = 1, softWrap = false)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                item {
+                                    OutlinedButton(
+                                        onClick = {
+                                            activeSideTab = null
+                                            launchExternalPlayer()
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.OpenInNew,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Внешний плеер", maxLines = 1, softWrap = false)
+                                    }
+                                }
+
+                                item {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = SurfaceDefaults.colors(containerColor = Color.White.copy(alpha = 0.08f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = "Статус вывода",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color.White
+                                            )
+                                            val afrSummary = when {
+                                                !settings.afrEnabled -> "AFR: Выключен"
+                                                activeAfrHz != null -> String.format(Locale.US, "AFR: Активен (%.2f Hz)", activeAfrHz)
+                                                else -> "AFR: Авто (ожидание/совпадает)"
+                                            }
+                                            val hdmiSummary = if (settings.hdmiPassthroughEnabled) {
+                                                "HDMI Passthrough: Включён (bitstream)"
+                                            } else {
+                                                "HDMI Passthrough: Выключен (PCM)"
+                                            }
+                                            Text(
+                                                text = afrSummary,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = Color.White.copy(alpha = 0.85f)
+                                            )
+                                            Text(
+                                                text = hdmiSummary,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = Color.White.copy(alpha = 0.85f)
+                                            )
+                                            val videoFmt = player.videoFormat
+                                            if (videoFmt != null && videoFmt.width > 0 && videoFmt.height > 0) {
+                                                val fpsText = videoFmt.frameRate
+                                                    .takeIf { it.isFinite() && it > 0f }
+                                                    ?.let { String.format(Locale.US, " • %.2f fps", it) }
+                                                    .orEmpty()
+                                                Text(
+                                                    text = "Видео: ${videoFmt.width}×${videoFmt.height}$fpsText",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = Color.White.copy(alpha = 0.72f)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // TV-native Resume Prompt overlay (no Material3 AlertDialog)
+        resumePromptPos?.takeIf { playerError == null }?.let { pos ->
+            BackHandler(enabled = true) {
+                resumePromptPos = null
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.55f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = SurfaceDefaults.colors(containerColor = Color(0xF0101219)),
+                    modifier = Modifier.padding(32.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(28.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "Продолжить просмотр?",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                        Text(
+                            text = "Сохранённая позиция: ${PrismPlayerHelpers.formatDurationMs(pos)}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.82f)
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Button(
+                                onClick = {
+                                    player.seekTo(pos)
+                                    resumePromptPos = null
+                                },
+                                modifier = Modifier.focusRequester(resumeConfirmFocusRequester)
+                            ) {
+                                Text("Продолжить")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    player.seekTo(0L)
+                                    resumePromptPos = null
+                                }
+                            ) {
+                                Text("С начала")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Error overlay always above OSD and side sheet so Retry/External/Back stay reachable
         playerError?.let { err ->
             Surface(
                 shape = RoundedCornerShape(16.dp),
@@ -1035,183 +1639,5 @@ private fun TvPlayerContent(
                 }
             }
         }
-    }
-
-    resumePromptPos?.let { pos ->
-        AlertDialog(
-            onDismissRequest = { resumePromptPos = null },
-            title = { androidx.compose.material3.Text("Продолжить просмотр?") },
-            text = { androidx.compose.material3.Text("Сохранённая позиция: ${PrismPlayerHelpers.formatDurationMs(pos)}") },
-            confirmButton = {
-                TextButton(onClick = {
-                    player.seekTo(pos)
-                    resumePromptPos = null
-                }) { androidx.compose.material3.Text("Продолжить") }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    player.seekTo(0L)
-                    resumePromptPos = null
-                }) { androidx.compose.material3.Text("С начала") }
-            }
-        )
-    }
-
-    if (showAudioDialog) {
-        val audioOptions = remember(currentTracks) {
-            PrismPlayerHelpers.extractTrackOptions(currentTracks, C.TRACK_TYPE_AUDIO)
-        }
-        AlertDialog(
-            onDismissRequest = { showAudioDialog = false },
-            title = { androidx.compose.material3.Text("Звуковая дорожка и усиление") },
-            text = {
-                LazyColumn(
-                    modifier = Modifier.heightIn(max = 360.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    item {
-                        if (settings.hdmiPassthroughEnabled) {
-                            androidx.compose.material3.Text(
-                                "Активен режим HDMI Passthrough — усиление и DRC отключены для передачи исходного потока.",
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        } else {
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf(0f to "0 дБ", 4f to "+4 дБ", 8f to "+8 дБ", 12f to "+12 дБ").forEach { (db, label) ->
-                                    FilterChip(selected = boostDb == db, onClick = { boostDb = db }) {
-                                        Text(label)
-                                    }
-                                }
-                                FilterChip(selected = nightMode, onClick = { nightMode = !nightMode }) {
-                                    Text("Ночной DRC: ${if (nightMode) "Вкл" else "Выкл"}")
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(8.dp))
-                    }
-                    if (audioOptions.isEmpty()) {
-                        item { androidx.compose.material3.Text("Нет доступных аудиодорожек") }
-                    } else {
-                        items(audioOptions) { opt: PrismTrackOption ->
-                            FilterChip(
-                                selected = opt.isSelected,
-                                enabled = opt.isSupported,
-                                onClick = {
-                                    if (opt.isSupported) {
-                                        PrismPlayerHelpers.selectTrack(player, opt)
-                                        showAudioDialog = false
-                                    }
-                                }
-                            ) {
-                                Text(opt.label)
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showAudioDialog = false }) { androidx.compose.material3.Text("Закрыть") }
-            }
-        )
-    }
-
-    if (showSubtitleDialog) {
-        val subOptions = remember(currentTracks) {
-            PrismPlayerHelpers.extractTrackOptions(currentTracks, C.TRACK_TYPE_TEXT)
-        }
-        AlertDialog(
-            onDismissRequest = { showSubtitleDialog = false },
-            title = { androidx.compose.material3.Text("Субтитры") },
-            text = {
-                LazyColumn(
-                    modifier = Modifier.heightIn(max = 340.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    item {
-                        FilterChip(
-                            selected = subOptions.none { it.isSelected },
-                            onClick = {
-                                player.trackSelectionParameters = player.trackSelectionParameters
-                                    .buildUpon()
-                                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                                    .build()
-                                showSubtitleDialog = false
-                            }
-                        ) {
-                            Text("Отключить субтитры")
-                        }
-                    }
-                    items(subOptions) { opt: PrismTrackOption ->
-                        FilterChip(
-                            selected = opt.isSelected,
-                            onClick = {
-                                PrismPlayerHelpers.selectTrack(player, opt)
-                                showSubtitleDialog = false
-                            }
-                        ) {
-                            Text(opt.label)
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showSubtitleDialog = false }) { androidx.compose.material3.Text("Закрыть") }
-            }
-        )
-    }
-
-    if (showEpisodesDialog) {
-        AlertDialog(
-            onDismissRequest = { showEpisodesDialog = false },
-            title = { androidx.compose.material3.Text("Плейлист (${playlist.size})") },
-            text = {
-                LazyColumn(
-                    modifier = Modifier.heightIn(max = 360.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    itemsIndexed(playlist) { index, item ->
-                        FilterChip(
-                            selected = index == currentIndex,
-                            onClick = {
-                                tracker.saveOnEpisodeSwitchAsync(currentItem, player.currentPosition, player.duration)
-                                currentIndex = index
-                                showEpisodesDialog = false
-                            }
-                        ) {
-                            Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showEpisodesDialog = false }) { androidx.compose.material3.Text("Закрыть") }
-            }
-        )
-    }
-
-    if (showSleepDialog) {
-        AlertDialog(
-            onDismissRequest = { showSleepDialog = false },
-            title = { androidx.compose.material3.Text("Таймер сна") },
-            text = {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(0 to "Выкл", 15 to "15 мин", 30 to "30 мин", 45 to "45 мин", 60 to "60 мин").forEach { (mins, label) ->
-                        FilterChip(
-                            selected = (mins == 0 && sleepTimerRemainingSec == 0) ||
-                                (mins > 0 && sleepTimerRemainingSec in ((mins - 1) * 60 + 1)..(mins * 60)),
-                            onClick = {
-                                sleepTimerRemainingSec = mins * 60
-                                showSleepDialog = false
-                            }
-                        ) {
-                            Text(label)
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showSleepDialog = false }) { androidx.compose.material3.Text("Закрыть") }
-            }
-        )
     }
 }

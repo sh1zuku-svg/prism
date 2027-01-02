@@ -1,5 +1,7 @@
 package com.lampa.nativeapp.tv.ui.screens
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -52,11 +55,16 @@ import com.lampa.nativeapp.data.model.MediaItem
 import com.lampa.nativeapp.data.model.MediaType
 import com.lampa.nativeapp.data.model.RowIconType
 import com.lampa.nativeapp.data.remote.TmdbApi
+import com.lampa.nativeapp.tv.remote.TvRemoteBus
 import com.lampa.nativeapp.tv.ui.components.TvCarouselRow
 import com.lampa.nativeapp.tv.ui.components.TvLoadingCenter
 import com.lampa.nativeapp.ui.i18n.LocalStrings
 import com.lampa.nativeapp.ui.state.HomeFeedController
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 @Composable
@@ -67,6 +75,7 @@ fun TvHomeScreen(
     val settings by container.settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
     val continueItems by container.repository.observeContinueWatching().collectAsState(initial = emptyList())
     val pluginHomeRows by container.pluginBridge.pluginHomeRows.collectAsState()
+    val lanRunning by TvRemoteBus.serverRunning.collectAsState()
     val strings = LocalStrings.current
 
     val feedController = remember(container) { HomeFeedController(container) }
@@ -77,6 +86,17 @@ fun TvHomeScreen(
     val heroCtaFocusRequester = remember { FocusRequester() }
     val retryFocusRequester = remember { FocusRequester() }
     var initialHeroFocused by remember { mutableStateOf(false) }
+
+    var clockText by remember {
+        mutableStateOf(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()))
+    }
+    LaunchedEffect(Unit) {
+        val formatter = SimpleDateFormat("HH:mm", Locale.getDefault())
+        while (isActive) {
+            clockText = formatter.format(Date())
+            delay(30_000L)
+        }
+    }
 
     LaunchedEffect(
         settings.catalogSource,
@@ -108,7 +128,12 @@ fun TvHomeScreen(
             TvLoadingCenter(strings.homeLoading)
         }
         feedState.errorMessage != null && feedState.rows.isEmpty() -> {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 40.dp),
+                contentAlignment = Alignment.Center
+            ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -142,6 +167,8 @@ fun TvHomeScreen(
                             item = heroItem,
                             settings = settings,
                             isRefreshing = feedState.isRefreshing,
+                            lanRunning = lanRunning,
+                            clockText = clockText,
                             ctaFocusRequester = heroCtaFocusRequester,
                             onOpen = { onOpenDetail(heroItem.mediaType, heroItem.id) },
                             onToggleCatalogSource = {
@@ -167,7 +194,8 @@ fun TvHomeScreen(
                             ),
                             settings = settings,
                             onItemClick = { onOpenDetail(it.mediaType, it.id) },
-                            onItemFocused = { focusedItem = it }
+                            onItemFocused = { focusedItem = it },
+                            useWideCards = true
                         )
                     }
                 }
@@ -201,6 +229,8 @@ private fun TvHeroBanner(
     item: MediaItem,
     settings: AppSettings,
     isRefreshing: Boolean,
+    lanRunning: Boolean,
+    clockText: String,
     ctaFocusRequester: FocusRequester,
     onOpen: () -> Unit,
     onToggleCatalogSource: () -> Unit,
@@ -213,16 +243,23 @@ private fun TvHeroBanner(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 270.dp, max = 296.dp)
+            .heightIn(min = 270.dp, max = 300.dp)
     ) {
         val backdropUrl = TmdbApi.imageUrl(item.backdropPath ?: item.posterPath, "w1280", settings)
-        if (backdropUrl.isNotBlank()) {
-            AsyncImage(
-                model = backdropUrl,
-                contentDescription = item.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.matchParentSize()
-            )
+        Crossfade(
+            targetState = backdropUrl,
+            animationSpec = tween(420),
+            label = "tvHeroBackdrop",
+            modifier = Modifier.matchParentSize()
+        ) { url ->
+            if (url.isNotBlank()) {
+                AsyncImage(
+                    model = url,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
         Box(
             modifier = Modifier
@@ -247,27 +284,19 @@ private fun TvHeroBanner(
                 )
         )
 
-        if (isRefreshing) {
-            Surface(
-                colors = SurfaceDefaults.colors(containerColor = Color.Black.copy(alpha = 0.7f)),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(horizontal = 36.dp, vertical = 20.dp)
-            ) {
-                Text(
-                    text = "Обновление...",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = accent,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                )
-            }
-        }
+        TvTopStatusStrip(
+            isRefreshing = isRefreshing,
+            lanRunning = lanRunning,
+            clockText = clockText,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(horizontal = 40.dp, vertical = 20.dp)
+        )
 
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(horizontal = 36.dp, vertical = 20.dp)
+                .padding(horizontal = 40.dp, vertical = 20.dp)
                 .fillMaxWidth(0.65f),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -349,6 +378,72 @@ private fun TvHeroBanner(
                     Text("Обновить")
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun TvTopStatusStrip(
+    isRefreshing: Boolean,
+    lanRunning: Boolean,
+    clockText: String,
+    modifier: Modifier = Modifier
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (isRefreshing) {
+            Surface(
+                colors = SurfaceDefaults.colors(containerColor = Color.Black.copy(alpha = 0.65f)),
+                shape = RoundedCornerShape(999.dp)
+            ) {
+                Text(
+                    text = "Обновление...",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = accent,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                )
+            }
+        }
+        if (lanRunning) {
+            Surface(
+                colors = SurfaceDefaults.colors(containerColor = Color.Black.copy(alpha = 0.58f)),
+                shape = RoundedCornerShape(999.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .background(Color(0xFF4ADE80), CircleShape)
+                    )
+                    Text(
+                        text = "LAN :8195",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.9f),
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+        }
+        Surface(
+            colors = SurfaceDefaults.colors(containerColor = Color.Black.copy(alpha = 0.58f)),
+            shape = RoundedCornerShape(999.dp)
+        ) {
+            Text(
+                text = clockText,
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White.copy(alpha = 0.92f),
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+            )
         }
     }
 }

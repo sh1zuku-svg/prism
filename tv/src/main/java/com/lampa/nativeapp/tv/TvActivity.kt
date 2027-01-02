@@ -7,10 +7,12 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,9 +20,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Bookmark
@@ -59,6 +63,10 @@ import androidx.tv.material3.NavigationDrawer
 import androidx.tv.material3.NavigationDrawerItem
 import androidx.tv.material3.Text
 import androidx.tv.material3.rememberDrawerState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import com.lampa.nativeapp.ui.i18n.LocalStrings
 import com.lampa.nativeapp.AppContainer
 import com.lampa.nativeapp.PlaybackEpisodeItem
 import com.lampa.nativeapp.PlaybackQueueContext
@@ -239,11 +247,12 @@ private fun PrismTvApp(
         }
     }
 
+    val strings = LocalStrings.current
     val topLevelItems = listOf(
-        TvDrawerItem(TvRoutes.HOME, "Главная", Icons.Rounded.Home),
-        TvDrawerItem(TvRoutes.SEARCH, "Поиск", Icons.Rounded.Search),
-        TvDrawerItem(TvRoutes.CATALOG, "Каталог", Icons.Rounded.MovieFilter),
-        TvDrawerItem(TvRoutes.BOOKMARKS, "Закладки", Icons.Rounded.Bookmark),
+        TvDrawerItem(TvRoutes.HOME, strings.navHome, Icons.Rounded.Home),
+        TvDrawerItem(TvRoutes.SEARCH, strings.navSearch, Icons.Rounded.Search),
+        TvDrawerItem(TvRoutes.CATALOG, strings.navCatalog, Icons.Rounded.MovieFilter),
+        TvDrawerItem(TvRoutes.BOOKMARKS, strings.navBookmarks, Icons.Rounded.Bookmark),
         TvDrawerItem(TvRoutes.HISTORY, "История", Icons.Rounded.History),
         TvDrawerItem(TvRoutes.ACCOUNT, "Аккаунт", Icons.Rounded.AccountCircle),
         TvDrawerItem(TvRoutes.SETTINGS, "Настройки", Icons.Rounded.Settings)
@@ -430,7 +439,7 @@ private fun PrismTvApp(
     if (showDrawer) {
         NavigationDrawer(
             drawerState = drawerState,
-            drawerContent = {
+            drawerContent = { drawerValue ->
                 Column(
                     modifier = Modifier
                         .fillMaxHeight()
@@ -438,13 +447,27 @@ private fun PrismTvApp(
                         .padding(horizontal = 12.dp, vertical = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = "PRISM TV",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_prism_logo),
+                            contentDescription = "Prism TV",
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                        )
+                        if (drawerValue == DrawerValue.Open) {
+                            Text(
+                                text = "PRISM TV",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
                     Spacer(Modifier.height(6.dp))
                     topLevelItems.forEach { item ->
                         NavigationDrawerItem(

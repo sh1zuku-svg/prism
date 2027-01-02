@@ -3,6 +3,8 @@ package com.lampa.nativeapp.tv.ui.screens
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,13 +27,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.WatchLater
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -56,6 +63,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -63,12 +71,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
 import androidx.tv.material3.Button
+import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.FilterChip
+import androidx.tv.material3.FilterChipDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.OutlinedButton
+import androidx.tv.material3.OutlinedButtonDefaults
+import androidx.tv.material3.OutlinedIconButton
+import androidx.tv.material3.OutlinedIconButtonDefaults
 import androidx.tv.material3.Surface
 import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
@@ -76,6 +89,7 @@ import coil.compose.AsyncImage
 import com.lampa.nativeapp.AppContainer
 import com.lampa.nativeapp.PlaybackEpisodeItem
 import com.lampa.nativeapp.PlaybackQueueContext
+import com.lampa.nativeapp.data.local.TimelineEntity
 import com.lampa.nativeapp.data.model.AppSettings
 import com.lampa.nativeapp.data.model.BookmarkType
 import com.lampa.nativeapp.data.model.ContentRow
@@ -104,6 +118,10 @@ fun TvDetailScreen(
     val context = LocalContext.current
     val settings by container.settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
     val activeBookmarks by container.repository.observeCardBookmarkTypes(id).collectAsState(initial = emptySet())
+    val timelines by container.repository.observeTimelinesForCard(id).collectAsState(initial = emptyList())
+    val episodeProgressMap = remember(timelines) {
+        timelines.associate { tl: TimelineEntity -> (tl.season to tl.episode) to tl.percent }
+    }
     val allPluginActions by container.pluginBridge.cardActionsByKey.collectAsState()
     val strings = LocalStrings.current
     val scope = rememberCoroutineScope()
@@ -234,13 +252,20 @@ fun TvDetailScreen(
                     .heightIn(min = 360.dp, max = 420.dp)
             ) {
                 val backdropUrl = TmdbApi.imageUrl(d.item.backdropPath ?: d.item.posterPath, "w1280", settings)
-                if (backdropUrl.isNotBlank()) {
-                    AsyncImage(
-                        model = backdropUrl,
-                        contentDescription = d.item.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.matchParentSize()
-                    )
+                Crossfade(
+                    targetState = backdropUrl,
+                    animationSpec = tween(400),
+                    label = "detailBackdrop",
+                    modifier = Modifier.matchParentSize()
+                ) { url ->
+                    if (url.isNotBlank()) {
+                        AsyncImage(
+                            model = url,
+                            contentDescription = d.item.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
                 Box(
                     modifier = Modifier
@@ -363,15 +388,32 @@ fun TvDetailScreen(
                                         0
                                     )
                                 },
-                                modifier = Modifier.focusRequester(watchFocusRequester)
+                                scale = ButtonDefaults.scale(focusedScale = 1.05f),
+                                modifier = Modifier
+                                    .align(Alignment.CenterVertically)
+                                    .focusRequester(watchFocusRequester)
                             ) {
                                 Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text(strings.watchTorrents)
+                                Text(strings.watchTorrents, fontWeight = FontWeight.SemiBold)
                             }
 
                             if (d.trailers.isNotEmpty()) {
-                                OutlinedButton(onClick = { showTrailersDialog = true }) {
+                                OutlinedButton(
+                                    onClick = { showTrailersDialog = true },
+                                    scale = OutlinedButtonDefaults.scale(focusedScale = 1.05f),
+                                    border = OutlinedButtonDefaults.border(
+                                        border = Border(
+                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+                                            shape = CircleShape
+                                        ),
+                                        focusedBorder = Border(
+                                            border = BorderStroke(2.dp, accent),
+                                            shape = CircleShape
+                                        )
+                                    ),
+                                    modifier = Modifier.align(Alignment.CenterVertically)
+                                ) {
                                     Icon(Icons.Rounded.Theaters, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text("${strings.trailers} (${d.trailers.size})")
@@ -379,41 +421,113 @@ fun TvDetailScreen(
                             }
 
                             listOf(
-                                Triple(BookmarkType.BOOK, Icons.Rounded.Bookmark, Icons.Rounded.BookmarkBorder),
-                                Triple(BookmarkType.WATCH_LATER, Icons.Rounded.WatchLater, Icons.Rounded.WatchLater),
-                                Triple(BookmarkType.LOOK, Icons.Rounded.Visibility, Icons.Rounded.Visibility),
-                                Triple(BookmarkType.LIKE, Icons.Rounded.Favorite, Icons.Rounded.Favorite)
-                            ).forEach { (bType, activeIcon, idleIcon) ->
-                                val active = bType in activeBookmarks
+                                BookmarkToggleSpec(BookmarkType.BOOK, "Избранное", Icons.Rounded.Bookmark, Icons.Rounded.BookmarkBorder),
+                                BookmarkToggleSpec(BookmarkType.WATCH_LATER, "Позже", Icons.Rounded.WatchLater, Icons.Outlined.WatchLater),
+                                BookmarkToggleSpec(BookmarkType.LOOK, "Смотрю", Icons.Rounded.Visibility, Icons.Outlined.Visibility),
+                                BookmarkToggleSpec(BookmarkType.LIKE, "Нравится", Icons.Rounded.Favorite, Icons.Rounded.FavoriteBorder)
+                            ).forEach { spec ->
+                                val active = spec.type in activeBookmarks
                                 FilterChip(
                                     selected = active,
                                     onClick = {
                                         scope.launch {
-                                            container.repository.toggleBookmark(bType, d.item)
+                                            container.repository.toggleBookmark(spec.type, d.item)
                                         }
                                     },
+                                    modifier = Modifier.align(Alignment.CenterVertically),
+                                    scale = FilterChipDefaults.scale(focusedScale = 1.06f),
+                                    colors = FilterChipDefaults.colors(
+                                        containerColor = Color.White.copy(alpha = 0.08f),
+                                        contentColor = Color.White.copy(alpha = 0.9f),
+                                        focusedContainerColor = Color.White.copy(alpha = 0.18f),
+                                        focusedContentColor = Color.White,
+                                        selectedContainerColor = accent.copy(alpha = 0.22f),
+                                        selectedContentColor = accent,
+                                        focusedSelectedContainerColor = accent,
+                                        focusedSelectedContentColor = MaterialTheme.colorScheme.onPrimary
+                                    ),
+                                    border = FilterChipDefaults.border(
+                                        border = Border(
+                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                                            shape = FilterChipDefaults.ContainerShape
+                                        ),
+                                        focusedBorder = Border(
+                                            border = BorderStroke(2.dp, accent),
+                                            shape = FilterChipDefaults.ContainerShape
+                                        ),
+                                        selectedBorder = Border(
+                                            border = BorderStroke(1.dp, accent.copy(alpha = 0.65f)),
+                                            shape = FilterChipDefaults.ContainerShape
+                                        ),
+                                        focusedSelectedBorder = Border(
+                                            border = BorderStroke(2.dp, Color.White),
+                                            shape = FilterChipDefaults.ContainerShape
+                                        )
+                                    ),
                                     leadingIcon = {
                                         Icon(
-                                            if (active) activeIcon else idleIcon,
-                                            contentDescription = null,
+                                            imageVector = if (active) spec.activeIcon else spec.idleIcon,
+                                            contentDescription = spec.type.labelRu,
                                             modifier = Modifier.size(16.dp)
                                         )
                                     }
                                 ) {
-                                    Text(bType.labelRu)
+                                    Text(
+                                        text = spec.shortLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1
+                                    )
                                 }
                             }
 
                             pluginActions.forEach { act ->
-                                OutlinedButton(onClick = { container.pluginBridge.triggerAction(act.id) }) {
-                                    Icon(Icons.Rounded.Extension, contentDescription = null, modifier = Modifier.size(18.dp))
+                                OutlinedButton(
+                                    onClick = { container.pluginBridge.triggerAction(act.id) },
+                                    scale = OutlinedButtonDefaults.scale(focusedScale = 1.05f),
+                                    border = OutlinedButtonDefaults.border(
+                                        border = Border(
+                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+                                            shape = CircleShape
+                                        ),
+                                        focusedBorder = Border(
+                                            border = BorderStroke(2.dp, accent),
+                                            shape = CircleShape
+                                        )
+                                    ),
+                                    modifier = Modifier.align(Alignment.CenterVertically)
+                                ) {
+                                    Icon(Icons.Rounded.Extension, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text(act.title)
+                                    Text(act.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
 
-                            OutlinedButton(onClick = onBack) {
-                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back, modifier = Modifier.size(18.dp))
+                            OutlinedIconButton(
+                                onClick = onBack,
+                                scale = OutlinedIconButtonDefaults.scale(focusedScale = 1.06f),
+                                colors = OutlinedIconButtonDefaults.colors(
+                                    containerColor = Color.White.copy(alpha = 0.08f),
+                                    contentColor = Color.White.copy(alpha = 0.9f),
+                                    focusedContainerColor = Color.White.copy(alpha = 0.2f),
+                                    focusedContentColor = Color.White
+                                ),
+                                border = OutlinedIconButtonDefaults.border(
+                                    border = Border(
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                                        shape = CircleShape
+                                    ),
+                                    focusedBorder = Border(
+                                        border = BorderStroke(2.dp, accent),
+                                        shape = CircleShape
+                                    )
+                                ),
+                                modifier = Modifier.align(Alignment.CenterVertically)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = strings.back,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                         }
                     }
@@ -460,6 +574,11 @@ fun TvDetailScreen(
                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             items(episodes, key = { "${it.seasonNumber}_${it.episodeNumber}" }) { ep ->
+                                val epPercent = episodeProgressMap[ep.seasonNumber to ep.episodeNumber] ?: 0
+                                val isWatched = epPercent >= 88
+                                val isInProgress = epPercent in 1..87
+                                val stillUrl = TmdbApi.imageUrl(ep.stillPath ?: d.item.backdropPath, "w500", settings)
+
                                 Card(
                                     onClick = {
                                         onOpenTorrents(
@@ -476,33 +595,153 @@ fun TvDetailScreen(
                                     scale = CardDefaults.scale(focusedScale = 1.05f),
                                     border = CardDefaults.border(
                                         focusedBorder = Border(
-                                            border = BorderStroke(2.dp, accent),
+                                            border = BorderStroke(2.5.dp, accent),
                                             shape = RoundedCornerShape(12.dp)
                                         )
                                     ),
+                                    colors = CardDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                                     modifier = Modifier
-                                        .width(236.dp)
-                                        .height(112.dp)
+                                        .width(256.dp)
+                                        .height(148.dp)
                                 ) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(12.dp),
-                                        verticalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text(
-                                            "S%02dE%02d • %s".format(ep.seasonNumber, ep.episodeNumber, ep.name),
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
+                                    Box(modifier = Modifier.fillMaxSize()) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Movie,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f),
+                                            modifier = Modifier
+                                                .align(Alignment.Center)
+                                                .size(36.dp)
                                         )
-                                        if (ep.airDate.isNotBlank()) {
-                                            Text(
-                                                ep.airDate,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+
+                                        if (stillUrl.isNotBlank()) {
+                                            AsyncImage(
+                                                model = stillUrl,
+                                                contentDescription = ep.name,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
                                             )
+                                        }
+
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(
+                                                    Brush.verticalGradient(
+                                                        0.0f to Color.Black.copy(alpha = 0.56f),
+                                                        0.36f to Color.Black.copy(alpha = 0.14f),
+                                                        0.65f to Color.Black.copy(alpha = 0.68f),
+                                                        1.0f to Color.Black.copy(alpha = 0.94f)
+                                                    )
+                                                )
+                                        )
+
+                                        Row(
+                                            modifier = Modifier
+                                                .align(Alignment.TopStart)
+                                                .padding(10.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Surface(
+                                                colors = SurfaceDefaults.colors(containerColor = Color.Black.copy(alpha = 0.72f)),
+                                                shape = RoundedCornerShape(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = "S%02dE%02d".format(ep.seasonNumber, ep.episodeNumber),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                            if (ep.runtime > 0) {
+                                                Surface(
+                                                    colors = SurfaceDefaults.colors(containerColor = Color.Black.copy(alpha = 0.65f)),
+                                                    shape = RoundedCornerShape(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "${ep.runtime} мин",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = Color.White.copy(alpha = 0.9f),
+                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        if (isWatched) {
+                                            Surface(
+                                                colors = SurfaceDefaults.colors(containerColor = Color(0xFF22C55E)),
+                                                shape = CircleShape,
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(10.dp)
+                                                    .size(22.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier.fillMaxSize(),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(
+                                                        text = "✓",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        color = Color(0xFF052E16)
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Column(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomStart)
+                                                .fillMaxWidth()
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(
+                                                        start = 10.dp,
+                                                        end = 10.dp,
+                                                        bottom = if (isInProgress) 7.dp else 10.dp
+                                                    ),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Text(
+                                                    text = ep.name.ifBlank { "Серия ${ep.episodeNumber}" },
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = Color.White,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                if (ep.airDate.isNotBlank()) {
+                                                    Text(
+                                                        text = if (ep.isUpcoming) "Скоро: ${ep.airDate}" else ep.airDate,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (ep.isUpcoming) accent else Color.White.copy(alpha = 0.78f),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+
+                                            if (isInProgress) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(3.5.dp)
+                                                        .background(Color.White.copy(alpha = 0.24f))
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth((epPercent / 100f).coerceIn(0f, 1f))
+                                                            .fillMaxHeight()
+                                                            .background(accent)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -657,3 +896,10 @@ private fun BadgeChip(text: String, bgColor: Color, textColor: Color) {
         )
     }
 }
+
+private data class BookmarkToggleSpec(
+    val type: BookmarkType,
+    val shortLabel: String,
+    val activeIcon: ImageVector,
+    val idleIcon: ImageVector
+)
