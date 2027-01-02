@@ -1,6 +1,6 @@
 # Prism Android TV Roadmap (Multi-Module Architecture)
 
-To support **Android TV** without duplicating core networking, parsers, database, Media3 playback, or Lampa plugin infrastructure — and without breaking the mobile app — the repository follows a clean 5-stage multi-module plan.
+To support **Android TV** without duplicating core networking, parsers, database, Media3 playback, or Lampa plugin infrastructure — and without destabilizing the stable mobile releases on `main` — all Android TV architecture changes and tests are developed on the **`beta`** branch following this 5-stage multi-module plan.
 
 > **Key Rule:** `:core` uses Gradle namespace `com.lampa.nativeapp.core` for build metadata/resources, while Kotlin packages inside `:core` intentionally stay under `com.lampa.nativeapp.*` (`data`, `player`, `plugin`, `ui.i18n`, `AppContainer`) so `:app` and `:tv` share code with minimal churn.
 
